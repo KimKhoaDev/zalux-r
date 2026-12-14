@@ -5025,6 +5025,48 @@ fn merge_call_content(old: &str, new: &str) -> String {
         }
     }
 
+    fn wallpaper_key(&self, uid: &str, db_gen: u64, tid: Option<&str>) -> Result<String, String> {
+        if self.current_db_gen() != db_gen || !self.matches_owner(uid) {
+            return Err("Tài khoản đã thay đổi".into());
+        }
+        Ok(match tid {
+            Some(tid) => format!("chat_wallpaper:thread:{tid}"),
+            None => "chat_wallpaper:default".into(),
+        })
+    }
+
+    pub fn wallpaper(&self, uid: &str, db_gen: u64, tid: Option<&str>) -> Result<Option<String>, String> {
+        use rusqlite::OptionalExtension;
+        self.with_bg_read(|conn| {
+            let key = self.wallpaper_key(uid, db_gen, tid)?;
+            conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())
+        })?
+    }
+
+    /// Giữ khoá từ lúc kiểm tra chủ DB đến khi ghi để không lưu nhầm khi đổi tài khoản.
+    pub fn set_wallpaper(
+        &self,
+        uid: &str,
+        db_gen: u64,
+        tid: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.lock()?;
+        let key = self.wallpaper_key(uid, db_gen, tid)?;
+        match value {
+            Some(value) => conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![key, value],
+            ),
+            None => conn.execute("DELETE FROM settings WHERE key = ?1", [key]),
+        }
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
     /// Danh sách id nhóm đã biết — id nhóm Zalo cũng có thể toàn chữ số nên
     /// không thể đoán bằng hình dạng id (xem `AppCore::is_group`).
     pub fn group_ids(&self) -> std::collections::HashSet<String> {
@@ -11083,6 +11125,29 @@ mod tests {
                 "NotADatabase phải sao lưu DB cũ sang .locked-*.bak"
             );
         }
+    }
+
+    #[test]
+    fn wallpaper_scopes_reset_wipe_and_account_switch() {
+        let dir = TempDir::new("wallpaper");
+        let db = Db::open_for_account(&dir.0, "1001").unwrap();
+        let g = db.current_db_gen();
+        let thread = Some("default");
+        db.set_wallpaper("1001", g, None, Some("shared")).unwrap();
+        db.set_wallpaper("1001", g, thread, Some("chat")).unwrap();
+        assert_eq!(db.wallpaper("1001", g, thread).unwrap().as_deref(), Some("chat"));
+        assert_eq!(db.wallpaper("1001", g, Some("other")).unwrap(), None);
+        db.set_wallpaper("1001", g, thread, None).unwrap();
+        assert_eq!(db.wallpaper("1001", g, thread).unwrap(), None);
+        assert_eq!(db.wallpaper("1001", g, None).unwrap().as_deref(), Some("shared"));
+        db.switch_account(&dir.0, "2002").unwrap();
+        let next = db.current_db_gen();
+        assert!(db.wallpaper("1001", next, None).is_err());
+        assert!(db.set_wallpaper("2002", g, thread, Some("late")).is_err());
+        assert_eq!(db.wallpaper("2002", next, None).unwrap(), None);
+        db.set_wallpaper("2002", next, thread, Some("other")).unwrap();
+        db.wipe_all().unwrap();
+        assert_eq!(db.wallpaper("2002", next, thread).unwrap(), None);
     }
 
     #[test]

@@ -424,7 +424,7 @@ fn studio_switch(
     track.into_any_element()
 }
 
-fn seg_btn(
+pub(super) fn seg_btn(
     id: impl Into<ElementId>,
     opt_icon: Option<IconKind>,
     label: impl IntoElement,
@@ -2144,6 +2144,7 @@ impl SettingsModalView {
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
+        let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
         let st_ff_sys = self.store.clone();
@@ -2263,6 +2264,20 @@ impl SettingsModalView {
                         },
                     ),
                 ],
+            ))
+            .child(grouped_seg_row(
+                IconKind::Image,
+                t(lang, "Hình nền chung", "Default chat wallpaper"),
+                true,
+                pal,
+                vec![seg_btn(
+                    "set-wallpaper",
+                    None,
+                    t(lang, "Tùy chỉnh", "Customize"),
+                    false,
+                    pal,
+                    move |_, cx| crate::app::wallpaper::open(&st_wallpaper, None, cx),
+                )],
             ))
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({

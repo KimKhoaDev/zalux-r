@@ -30,6 +30,7 @@ pub mod sidebar_edge;
 pub mod contact_manager;
 pub mod storage_modal;
 pub mod theme;
+pub mod wallpaper;
 
 use std::time::Duration;
 
@@ -1402,6 +1403,7 @@ impl Render for RootShell {
         self.last_show_info = show_info_overlay;
 
         let info_anim_key = info_drawer_gen.wrapping_add(self.local_info_anim_gen);
+        crate::app::wallpaper::sync(&self.store, cx);
         let composer_el = self.composer.clone().into_any_element();
         let picker_el = if sticker_open {
             Some(self.picker.clone().into_any_element())
@@ -2228,6 +2230,17 @@ impl Render for RootShell {
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
             root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+        }
+
+        if let Some(dialog) = wallpaper::render(&self.store, pal, lang, cx) {
+            let st = self.store.clone();
+            root = root.capture_key_down(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    crate::app::wallpaper::close(&st, cx);
+                }
+                cx.stop_propagation();
+            });
+            root = root.child(gpui::deferred(dialog).with_priority(60));
         }
 
         // --- Toast thông báo ---

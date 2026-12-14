@@ -22,6 +22,7 @@ pub const POLL_CACHE_CAP: usize = 256;
 pub const NOTIFS_READ_IDS_CAP: usize = 2048;
 
 pub struct AppStore {
+    pub wallpaper: super::wallpaper::Wallpapers,
     pub app_lock: super::app_lock::AppLock,
     // --- Đăng nhập / Phiên ---
     pub session_gen: u64,
@@ -299,6 +300,7 @@ impl AppStore {
         let sticker_recent = api::recent_stickers();
         let labels = api::cached_labels();
         Self {
+            wallpaper: Default::default(),
             app_lock: Default::default(),
             session_gen: api::current_session_gen(),
             logged_in: false,
@@ -931,6 +933,7 @@ impl AppStore {
         self.pin_matched_tids.clear();
 
         self.threads.clear();
+        self.wallpaper = Default::default();
         self.active = None;
         self.messages.clear();
         self.loading_threads = false;

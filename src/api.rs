@@ -50,6 +50,23 @@ pub fn current_session_gen() -> u64 {
     core().current_session_gen()
 }
 
+pub fn wallpaper_db_gen() -> u64 {
+    core().db.current_db_gen()
+}
+
+pub fn load_wallpaper(uid: &str, db_gen: u64, tid: Option<&str>) -> Result<Option<String>, String> {
+    core().db.wallpaper(uid, db_gen, tid)
+}
+
+pub fn save_wallpaper(
+    uid: &str,
+    db_gen: u64,
+    tid: Option<&str>,
+    value: Option<&str>,
+) -> Result<(), String> {
+    core().db.set_wallpaper(uid, db_gen, tid, value)
+}
+
 pub fn take_events() -> Option<UnboundedReceiver<(String, Value)>> {
     shared().events.lock().ok()?.take()
 }
