@@ -4312,6 +4312,16 @@ pub async fn lookup_saved_file(title: &str, href: &str) -> Option<String> {
     core().saved_file(title, href)
 }
 
+/// Nạp bản đồ URL → đường dẫn đã lưu ngoài kho nội bộ (per-account, bền qua restart).
+pub fn load_saved_file_records(uid: &str) -> std::collections::HashMap<String, String> {
+    core().load_saved_file_records(uid)
+}
+
+/// Ghi nhớ đường dẫn đã lưu cho URL (gọi trên luồng nền — có I/O file JSON).
+pub fn remember_saved_file(uid: &str, url: &str, path: &str) {
+    core().remember_saved_file_record(uid, url, path);
+}
+
 /// Ghi nhận thư mục đã giải nén trên máy vào bảng `local_files` (`kind = "folder"`).
 pub fn register_local_folder(
     thread_id: &str,

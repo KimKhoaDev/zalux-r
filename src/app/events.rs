@@ -193,6 +193,7 @@ pub fn boot_session(store: Entity<AppStore>, cx: &mut App) {
             let maint_gen = api::current_session_gen();
             // Tầng 1 tức thì (< 10ms) từ SQLite cục bộ.
             chat_actions::hydrate_threads_local_instant_async(store.clone(), cx).await;
+            chat_actions::hydrate_saved_files_async(store.clone(), cx).await;
             cx.update(|cx| {
                 if store.read(cx).logged_in {
                     load_emoji(store.clone(), cx);
@@ -1004,6 +1005,11 @@ fn handle_qr_done(store: &Entity<AppStore>, payload: Value, cx: &mut App) {
     load_emoji(store.clone(), cx);
     load_me(store.clone(), cx);
     chat_actions::load_threads(store.clone(), cx);
+    let store_saved = store.clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        chat_actions::hydrate_saved_files_async(store_saved, cx).await;
+    })
+    .detach();
 }
 
 // ---------------------------------------------------------------------------

@@ -2079,6 +2079,21 @@ pub fn render_message_row(
             // Thanh hành động khi rê chuột (Reply, Forward, Quick React, Download album nếu là cụm media, More ⋯)
             let can_show_toolbar = !select_mode && !is_recalled;
             let album_count = if is_photo_album { run.len() } else { 0 };
+            let album_all_saved = album_count > 1 && {
+                let s = store.read(cx);
+                run.iter().all(|&k| {
+                    s.messages
+                        .get(k)
+                        .and_then(crate::ui::menu::media_menu_of)
+                        .is_some_and(|mm| {
+                            mm.savable
+                                && !mm.url.trim().is_empty()
+                                && s.saved_files
+                                    .get(&mm.url)
+                                    .is_some_and(|p| !p.trim().is_empty())
+                        })
+                })
+            };
             let hover_toolbar_w = if album_count > 1 {
                 if is_narrow_chat { 122.0 } else { 138.0 }
             } else if is_narrow_chat {
@@ -2091,6 +2106,7 @@ pub fn render_message_row(
                     store,
                     msg_idx,
                     album_count,
+                    album_all_saved,
                     is_narrow_chat,
                     lang,
                     pal,
@@ -2458,6 +2474,7 @@ fn render_hover_toolbar(
     store: &Entity<AppStore>,
     idx: usize,
     album_count: usize,
+    album_all_saved: bool,
     compact: bool,
     lang: Lang,
     pal: Palette,
@@ -2468,6 +2485,7 @@ fn render_hover_toolbar(
     let st_dl = store.clone();
     let st_more = store.clone();
     let st_hov = store.clone();
+    let st_hov_btn = store.clone();
     let btn_sz = if compact { 22.0 } else { 24.0 };
     let ico_sz = if compact { 12.5 } else { 13.5 };
 
@@ -2476,6 +2494,7 @@ fn render_hover_toolbar(
                     kind: IconKind,
                     on_click: Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>| {
         let hover_bg = pal.surface3;
+        let st_btn = st_hov_btn.clone();
         div()
             .id(ElementId::Name(SharedString::from(id)))
             .size(px(btn_sz))
@@ -2486,6 +2505,13 @@ fn render_hover_toolbar(
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
             .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            // Giữ hover hàng khi di chuột trong toolbar (tránh timer 180ms tắt toolbar
+            // ngẫu nhiên khi pointer đi qua con/button).
+            .on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    set_msg_hover(&st_btn, idx, true, cx);
+                }
+            })
             .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                 cx.stop_propagation();
                 on_click(ev, window, cx);
@@ -2507,7 +2533,9 @@ fn render_hover_toolbar(
         .border_color(pal.border)
         .shadow_sm()
         .on_hover(move |hovered, _, cx| {
-            set_msg_hover(&st_hov, idx, *hovered, cx);
+            if *hovered {
+                set_msg_hover(&st_hov, idx, true, cx);
+            }
         })
         .child(tool_btn(
             format!("tb-reply-{idx}"),
@@ -2549,12 +2577,27 @@ fn render_hover_toolbar(
             }),
         ))
         .when(album_count > 1, |el| {
+            let (dl_tip, dl_icon) = if album_all_saved {
+                (
+                    t(lang, "Mở thư mục đã lưu", "Open saved folder"),
+                    IconKind::Folder,
+                )
+            } else {
+                (
+                    t(lang, "Tải toàn bộ cụm", "Download all"),
+                    IconKind::Download,
+                )
+            };
             el.child(tool_btn(
                 format!("tb-dl-{idx}"),
-                t(lang, "Tải toàn bộ cụm", "Download all"),
-                IconKind::Download,
+                dl_tip,
+                dl_icon,
                 Box::new(move |_, _, cx| {
-                    chat_actions::download_msg_media(st_dl.clone(), idx, cx);
+                    if album_all_saved {
+                        chat_actions::open_saved_media_folder(st_dl.clone(), idx, cx);
+                    } else {
+                        chat_actions::download_msg_media(st_dl.clone(), idx, cx);
+                    }
                 }),
             ))
         })
