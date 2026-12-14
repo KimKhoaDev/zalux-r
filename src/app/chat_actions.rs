@@ -6896,6 +6896,50 @@ pub fn remind_msg(store: Entity<AppStore>, idx: usize, cx: &mut App) {
     .detach();
 }
 
+/// Ghi bền (JSON theo tài khoản) ánh xạ URL → đường dẫn đã lưu ngoài kho nội bộ
+/// (hình/video/folder) để trạng thái "đã lưu / Mở thư mục" còn sau khi khởi động lại.
+/// `uid` chốt tại thời điểm gọi để tác vụ nền không ghi nhầm tài khoản sau khi đổi acc.
+fn remember_saved_file(uid: String, url: String, path: String) {
+    if url.trim().is_empty() || path.trim().is_empty() {
+        return;
+    }
+    drop(spawn_bg(async move {
+        api::remember_saved_file(&uid, &url, &path);
+    }));
+}
+
+/// Nạp lại trạng thái đã lưu (hình/video/folder) sau khi đăng nhập hoặc khởi động app.
+/// Chốt `(session_gen, uid)` trước khi đọc đĩa và kiểm tra lại khi áp vào store để
+/// không rò bản ghi của tài khoản cũ sang tài khoản mới.
+pub async fn hydrate_saved_files_async(store: Entity<AppStore>, cx: &mut AsyncApp) {
+    let (sess_gen, uid) = store.read_with(cx, |s, _| (s.session_gen, s.my_uid.clone()));
+    let load_uid = uid.clone();
+    let loaded = spawn_bg(async move { api::load_saved_file_records(&load_uid) })
+        .await
+        .unwrap_or_default();
+    if loaded.is_empty() {
+        return;
+    }
+    let _ = store.update(cx, |s, cx| {
+        if !s.logged_in || s.session_gen != sess_gen {
+            return;
+        }
+        if !uid.is_empty() && !s.my_uid.is_empty() && s.my_uid != uid {
+            return;
+        }
+        let mut changed = false;
+        for (url, path) in loaded {
+            if !s.saved_files.contains_key(&url) {
+                s.saved_files.insert(url, path);
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    });
+}
+
 /// Lưu tệp ra thư mục người dùng chọn qua hộp thoại Save As gốc của OS:
 /// - Mặc định trỏ sẵn vào thư mục Download đã chọn (hoặc tự nhận diện `Downloads` của OS).
 /// - Nếu đã trùng tên trong thư mục đích, tự động gợi ý `ten (1).ext`, `ten (2).ext`…
@@ -6975,7 +7019,8 @@ pub fn download_file_save_as(store: Entity<AppStore>, url: String, name: String,
                 Ok(saved_path) => {
                     // Cập nhật `saved_files` để bubble & Info sidebar chuyển ngay sang "Đã tải"
                     // với nút Mở tệp / Mở thư mục trỏ thẳng tới file vừa lưu trong Downloads!
-                    s.saved_files.insert(url, saved_path.clone());
+                    s.saved_files.insert(url.clone(), saved_path.clone());
+                    remember_saved_file(s.my_uid.clone(), url.clone(), saved_path.clone());
                     let fname = Path::new(&saved_path)
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
@@ -7019,7 +7064,9 @@ pub fn open_or_download_file(
     if !known.is_empty() && Path::new(&known).exists() {
         if !url.trim().is_empty() {
             store.update(cx, |s, cx| {
-                s.saved_files.insert(url.trim().to_string(), known.clone());
+                let u = url.trim().to_string();
+                s.saved_files.insert(u.clone(), known.clone());
+                remember_saved_file(s.my_uid.clone(), u, known.clone());
                 cx.notify();
             });
         }
@@ -7089,7 +7136,8 @@ pub fn open_or_download_file(
             }
             match res {
                 Ok((path, from_cache)) => {
-                    s.saved_files.insert(url, path.clone());
+                    s.saved_files.insert(url.clone(), path.clone());
+                    remember_saved_file(s.my_uid.clone(), url.clone(), path.clone());
                     open_local(&path);
                     if !from_cache {
                         let prefix = i18n::t(s.lang(), "Đã tải", "Downloaded");
@@ -7254,7 +7302,8 @@ pub fn open_or_download_folder(
             match res {
                 Ok((dir_path, from_cache)) => {
                     if !url.is_empty() {
-                        s.saved_files.insert(url, dir_path.clone());
+                        s.saved_files.insert(url.clone(), dir_path.clone());
+                        remember_saved_file(s.my_uid.clone(), url.clone(), dir_path.clone());
                     }
                     open_local(&dir_path);
                     if !from_cache {
@@ -7408,6 +7457,7 @@ pub fn download_msg_media(store: Entity<AppStore>, idx: usize, cx: &mut App) {
             let ok = saved_pairs.len();
             for (u, p) in &saved_pairs {
                 s.saved_files.insert(u.clone(), p.clone());
+                remember_saved_file(s.my_uid.clone(), u.clone(), p.clone());
             }
             let msg = if ok == 0 {
                 i18n::t(
@@ -7432,6 +7482,156 @@ pub fn download_msg_media(store: Entity<AppStore>, idx: usize, cx: &mut App) {
             if !cluster_dir.is_empty() {
                 crate::app::reveal_in_folder(&cluster_dir);
             }
+        }
+    })
+    .detach();
+}
+
+/// Mở thư mục chứa bản đã lưu của cụm media (menu "Mở trong thư mục" / nút hover).
+/// Chọn thư mục của file có mtime mới nhất trong cụm để luôn trỏ thư mục vừa lưu
+/// gần nhất (kể cả khi một vài mục còn đường dẫn cũ).
+pub fn open_saved_media_folder(store: Entity<AppStore>, idx: usize, cx: &mut App) {
+    let dir = {
+        let s = store.read(cx);
+        let is_group = s.active_thread().is_some_and(|t| t.group);
+        let run = crate::ui::rows::media_run_for_idx(&s.messages, is_group, idx);
+        run.into_iter()
+            .filter_map(|i| {
+                let m = s.messages.get(i)?;
+                let mm = crate::ui::menu::media_menu_of(m)?;
+                let path = s.saved_files.get(&mm.url)?;
+                let pb = std::path::Path::new(path);
+                if path.trim().is_empty() || !pb.is_file() {
+                    return None;
+                }
+                let parent = pb.parent()?.to_string_lossy().into_owned();
+                if parent.is_empty() {
+                    return None;
+                }
+                let mtime = std::fs::metadata(pb).and_then(|md| md.modified()).ok();
+                Some((mtime, parent))
+            })
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, parent)| parent)
+    };
+    if let Some(dir) = dir {
+        crate::app::reveal_in_folder(&dir);
+    } else {
+        // Chưa có bản lưu (race sau khi xoá cache): tải lại cụm như hành vi cũ.
+        download_msg_media(store, idx, cx);
+    }
+}
+
+/// Lưu TOÀN BỘ ảnh trong cụm album vào thư mục do người dùng chọn.
+/// Cập nhật `saved_files` của mọi mục sang đường dẫn mới để "Mở trong thư mục"
+/// và nút hover mở đúng thư mục vừa chọn (ghi đè đường dẫn lưu trước đó).
+pub fn save_album_to_folder(store: Entity<AppStore>, idx: usize, cx: &mut App) {
+    let (sess_gen, tid, items, initial_dir, lang) = {
+        let s = store.read(cx);
+        if !s.logged_in {
+            return;
+        }
+        let is_group = s.active_thread().is_some_and(|t| t.group);
+        let tid = s.active.clone().unwrap_or_default();
+        let run = crate::ui::rows::media_run_for_idx(&s.messages, is_group, idx);
+        let mut items: Vec<(String, String)> = Vec::new();
+        for (seq, i) in run.into_iter().enumerate() {
+            let Some(m) = s.messages.get(i) else { continue };
+            let Some(mm) = crate::ui::menu::media_menu_of(m) else {
+                continue;
+            };
+            if !mm.savable || mm.url.trim().is_empty() {
+                continue;
+            }
+            let name = if seq == 0 {
+                mm.name
+            } else if let Some((stem, ext)) = mm.name.rsplit_once('.') {
+                format!("{stem}_{}.{ext}", seq + 1)
+            } else {
+                format!("{}_{}", mm.name, seq + 1)
+            };
+            items.push((mm.url, name));
+        }
+        if items.is_empty() {
+            return;
+        }
+        let initial_dir = s
+            .messages
+            .get(idx)
+            .and_then(crate::ui::menu::media_menu_of)
+            .and_then(|mm| s.saved_files.get(&mm.url).cloned())
+            .and_then(|p| {
+                std::path::Path::new(&p)
+                    .parent()
+                    .map(|d| d.to_path_buf())
+            })
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(crate::system::window_state::effective_download_dir);
+        (s.session_gen, tid, items, initial_dir, s.lang())
+    };
+    let total = items.len();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let dlg_title =
+            i18n::t(lang, "Chọn thư mục lưu ảnh", "Choose folder to save images").to_string();
+        let picked = spawn_bg(async move {
+            crate::app::pick_folder_native(&dlg_title, Some(&initial_dir)).await
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(dir_str) = picked else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir_str);
+        if !dir.is_dir() {
+            return;
+        }
+        let tid_bg = tid.clone();
+        let dir_bg = dir.clone();
+        let saved = spawn_bg(async move {
+            let mut saved: Vec<(String, String)> = Vec::new();
+            for (url, name) in items {
+                let unique = api::next_download_file_name(&dir_bg, &name);
+                let dest = dir_bg.join(&unique);
+                match api::export_media_to_path(&tid_bg, &url, &dest).await {
+                    Ok(path) => saved.push((url, path)),
+                    Err(e) => {
+                        eprintln!("[media] lưu vào thư mục đã chọn thất bại ({name}): {e}")
+                    }
+                }
+            }
+            saved
+        })
+        .await
+        .unwrap_or_default();
+        let ok = saved.len();
+        let dir_string = dir.to_string_lossy().into_owned();
+        store.update(cx, |s, cx| {
+            if !s.logged_in || s.session_gen != sess_gen {
+                return;
+            }
+            for (u, p) in &saved {
+                // Ghi đè đường dẫn lưu trước đó → mọi action "Mở thư mục" trỏ thư mục mới.
+                s.saved_files.insert(u.clone(), p.clone());
+                remember_saved_file(s.my_uid.clone(), u.clone(), p.clone());
+            }
+            let msg = if ok == 0 {
+                i18n::t(
+                    s.lang(),
+                    "Không lưu được ảnh nào vào thư mục đã chọn",
+                    "Failed to save any images to the chosen folder",
+                )
+                .to_string()
+            } else if s.lang().is_en() {
+                format!("Saved {ok}/{total} images to {dir_string}")
+            } else {
+                format!("Đã lưu {ok}/{total} ảnh vào {dir_string}")
+            };
+            s.show_toast(msg, ok < total, cx);
+            cx.notify();
+        });
+        if ok > 0 {
+            crate::app::reveal_in_folder(&dir_string);
         }
     })
     .detach();

@@ -649,20 +649,32 @@ pub fn reveal_in_folder(path: &str) {
             if pb.exists() {
                 let abs = std::fs::canonicalize(pb).unwrap_or_else(|_| pb.to_path_buf());
                 let uri = percent_encode_file_uri(&abs);
+                // Thư mục → ShowFolders (mở chính thư mục đó); file → ShowItems (mở
+                // thư mục cha và highlight file). Dùng ShowItems cho thư mục khiến
+                // Dolphin chỉ chọn thư mục trong parent → mở sai folder cha.
+                let method = if pb.is_dir() {
+                    "org.freedesktop.FileManager1.ShowFolders"
+                } else {
+                    "org.freedesktop.FileManager1.ShowItems"
+                };
+                // Chờ reply (spawn_blocking) để biết D-Bus thật sự thành công mới
+                // return; nếu thất bại sẽ fallback mở thư mục trực tiếp bên dưới.
                 let dbus_ok = std::process::Command::new("dbus-send")
                     .args([
                         "--session",
+                        "--print-reply",
                         "--dest=org.freedesktop.FileManager1",
                         "--type=method_call",
                         "/org/freedesktop/FileManager1",
-                        "org.freedesktop.FileManager1.ShowItems",
+                        method,
                         &format!("array:string:{uri}"),
                         "string:",
                     ])
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
-                    .spawn()
-                    .is_ok();
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
                 if dbus_ok {
                     return;
                 }

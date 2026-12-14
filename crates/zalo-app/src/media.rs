@@ -313,6 +313,63 @@ impl AppCore {
         local_saved_path(&self.data_dir, title, href)
     }
 
+    /// Đường dẫn file JSON lưu ánh xạ URL → bản đã lưu ngoài kho nội bộ (Save-As,
+    /// Downloads, thư mục người dùng chọn, folder giải nén) theo từng tài khoản.
+    /// `uid` tường minh để tác vụ nền không ghi nhầm tài khoản sau khi đăng xuất/đổi acc.
+    fn saved_file_records_path(&self, uid: &str) -> PathBuf {
+        let uid = uid.trim();
+        if !uid.is_empty() {
+            if let Some(dir) = crate::db::account_dir(&self.data_dir, uid) {
+                return dir.join("saved_files.json");
+            }
+        }
+        self.account_data_dir().join("saved_files.json")
+    }
+
+    /// Nạp lại các bản ghi đã lưu ngoài kho; bỏ entry nếu file/thư mục không còn tồn tại.
+    pub fn load_saved_file_records(&self, uid: &str) -> std::collections::HashMap<String, String> {
+        let Ok(raw) = std::fs::read_to_string(self.saved_file_records_path(uid)) else {
+            return Default::default();
+        };
+        let map: std::collections::HashMap<String, String> =
+            serde_json::from_str(&raw).unwrap_or_default();
+        map.into_iter()
+            .filter(|(u, p)| !u.trim().is_empty() && !p.trim().is_empty() && Path::new(p).exists())
+            .collect()
+    }
+
+    /// Ghi nhớ đường dẫn đã lưu cho `url` (ghi bền qua restart/đăng nhập lại).
+    /// Read-modify-write được tuần tự hoá để nhiều ảnh album lưu xong cùng lúc không mất entry.
+    pub fn remember_saved_file_record(&self, uid: &str, url: &str, local_path: &str) {
+        let url = url.trim();
+        let local_path = local_path.trim();
+        if url.is_empty() || local_path.is_empty() {
+            return;
+        }
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        let _guard = LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().ok();
+        let path = self.saved_file_records_path(uid);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+            crate::vault::set_dir_mode_0700(dir);
+        }
+        let mut map: std::collections::HashMap<String, String> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        // Dọn entry cũ có file đã bị xoá/di chuyển để file JSON không phình vô hạn.
+        map.retain(|_, p| Path::new(p).exists());
+        map.insert(url.to_string(), local_path.to_string());
+        let Ok(raw) = serde_json::to_string(&map) else {
+            return;
+        };
+        let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+        if std::fs::write(&tmp, raw).is_ok() {
+            crate::vault::set_file_mode_0600(&tmp);
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
     /// Tải ảnh gốc tối ưu tốc độ (zero re-encode cho JPEG/PNG/WebP/GIF/BMP) và lưu cache đĩa
     /// riêng cho tài khoản tại `accounts/<uid>/thumbs/<key>-orig.bin`.
     ///
@@ -4064,6 +4121,24 @@ mod tests {
         core.register_local_folder("t1", url, "my_project", &sent_dir, 4096);
         let found = core.saved_file("my_project.zip", url).expect("folder saved");
         assert!(Path::new(&found).is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_file_records_persist_and_drop_missing_paths() {
+        let (core, dir) = test_core("saved-records");
+        let chosen = dir.join("chosen");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let photo = chosen.join("a.jpg");
+        std::fs::write(&photo, b"jpg-bytes").unwrap();
+        let url = "https://photo.zdn.vn/album/a.jpg";
+        core.remember_saved_file_record("", url, photo.to_str().unwrap());
+        // Entry trỏ file không tồn tại phải bị lọc khi nạp lại (không hiện "đã lưu" ma).
+        let missing = dir.join("missing.jpg");
+        core.remember_saved_file_record("", "https://photo.zdn.vn/album/missing.jpg", missing.to_str().unwrap());
+        let map = core.load_saved_file_records("");
+        assert_eq!(map.get(url).map(String::as_str), photo.to_str());
+        assert!(!map.contains_key("https://photo.zdn.vn/album/missing.jpg"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

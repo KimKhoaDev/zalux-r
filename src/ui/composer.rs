@@ -25,7 +25,8 @@ use gpui::{
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::{
     Enter, Escape, Indent, IndentInline, InlineToken, InlineTokenContext, InputContent, InputEvent,
-    MoveDown, MoveUp, RopeExt as _, TextDecoration, Textarea, TextareaState,
+    MoveDown, MoveUp, Outdent, OutdentInline, RopeExt as _, TextDecoration, Textarea,
+    TextareaState,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -856,6 +857,9 @@ impl ComposerView {
                             }
                         });
                         chat_actions::send_text_now(store_in.clone(), cx);
+                    } else {
+                        // Textarea đã chèn '\n' → nối bullet/numbered cùng cấp hoặc thoát list.
+                        this.continue_list_after_newline(window, cx);
                     }
                 }
                 InputEvent::Focus | InputEvent::Blur => {
@@ -1174,6 +1178,48 @@ impl ComposerView {
             self.draft_input.update(cx, |ed, cx| {
                 ed.set_value(new_text, window, cx);
                 ed.set_selected_range(new_sel, cx);
+                ed.focus(window, cx);
+            });
+            sync_editor_decorations(&self.store, &self.draft_input, cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Sau khi Textarea chèn `'\n'` (Enter/Shift+Enter): nối bullet/numbered cùng cấp
+    /// cho dòng mới hoặc thoát list nếu item rỗng. Trả `true` nếu đã chỉnh sửa draft.
+    fn continue_list_after_newline(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let caret = {
+            let inp = self.draft_input.read(cx);
+            let sel = inp.selected_range();
+            crate::app::types::clamp_char_boundary(&inp.value(), sel.start.min(sel.end))
+        };
+        let value = self.draft_input.read(cx).value().to_string();
+        let job = self.store.update(cx, |s, cx| {
+            let out = s.composer_fmt.continue_list_after_newline(&value, caret);
+            if let Some((text, new_caret)) = out {
+                s.draft = text.clone();
+                if s.composer_fmt_open || s.composer_fmt.has_any() {
+                    s.rich_styles_json = s.composer_fmt.to_zalo_styles_json(&text);
+                } else {
+                    s.rich_styles_json = None;
+                }
+                s.sync_active_draft(chat_actions::now_ms());
+                cx.notify();
+                Some((text, new_caret))
+            } else {
+                None
+            }
+        });
+        if let Some((new_text, new_caret)) = job {
+            self.draft_input.update(cx, |ed, cx| {
+                ed.set_value(new_text, window, cx);
+                ed.set_selected_range(new_caret..new_caret, cx);
                 ed.focus(window, cx);
             });
             sync_editor_decorations(&self.store, &self.draft_input, cx);
@@ -2785,10 +2831,30 @@ impl Render for ComposerView {
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 if this.try_accept_active_mention(window, cx) {
                     cx.stop_propagation();
+                    return;
+                }
+                // Tab đã bind sẵn `IndentInline` trong Textarea; phải xử lý list depth
+                // ở đây vì action chạy trước raw `capture_key_down`.
+                if this.indent_current_list_line(1, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                if this.indent_current_list_line(-1, window, cx) {
+                    cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &Indent, window, cx| {
                 if this.try_accept_active_mention(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.indent_current_list_line(1, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Outdent, window, cx| {
+                if this.indent_current_list_line(-1, window, cx) {
                     cx.stop_propagation();
                 }
             }))
