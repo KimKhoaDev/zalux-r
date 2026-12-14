@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' version '8.5.2' }
+android {
+    namespace 'io.github.kimkhoadev.zaloweb'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.kimkhoadev.zaloweb'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+}
