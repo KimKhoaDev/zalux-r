@@ -837,7 +837,10 @@ fn load_contacts_inner(store: Entity<AppStore>, force: bool, cx: &mut App) {
     let st_bg = store.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let res = spawn_bg(async move { api::friends_list_refresh(force).await }).await;
-        let aliases = spawn_bg(async { api::user_aliases() }).await.ok();
+        let aliases = spawn_bg(async { tokio::task::spawn_blocking(api::user_aliases).await })
+            .await
+            .ok()
+            .and_then(|r| r.ok());
         match res {
             Ok(Ok(list)) => {
                 st_bg.update(cx, |s, cx| {
@@ -1023,7 +1026,10 @@ pub fn refresh_friends_silent(store: Entity<AppStore>, cx: &mut App) {
             (friends, inc, sent)
         })
         .await;
-        let aliases = spawn_bg(async { api::user_aliases() }).await.ok();
+        let aliases = spawn_bg(async { tokio::task::spawn_blocking(api::user_aliases).await })
+            .await
+            .ok()
+            .and_then(|r| r.ok());
         if let Ok((friends, inc, sent)) = res {
             store.update(cx, |s, cx| {
                 if !s.logged_in || s.session_gen != sess_gen {

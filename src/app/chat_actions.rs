@@ -812,9 +812,11 @@ pub async fn load_threads_async(store: Entity<AppStore>, cx: &mut AsyncApp) {
         return;
     }
     let (res, aliases_opt) = match spawn_bg(async {
-        let threads_fut = api::threads();
-        let aliases_fut = tokio::task::spawn_blocking(api::user_aliases);
-        tokio::join!(threads_fut, aliases_fut)
+        let threads_res = api::threads().await;
+        // `api::threads()` gọi `get_aliases().await` và nạp `ALIAS_CACHE` trên RAM,
+        // nên đọc `api::user_aliases` sau khi `threads()` hoàn tất để tránh race đọc cache cũ/rỗng.
+        let aliases_res = tokio::task::spawn_blocking(api::user_aliases).await;
+        (threads_res, aliases_res)
     })
     .await
     {

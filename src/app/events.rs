@@ -1696,7 +1696,10 @@ fn refresh_friends_silent(store: Entity<AppStore>, cx: &mut App) {
         else {
             return;
         };
-        let aliases = spawn_bg(async { api::user_aliases() }).await.ok();
+        let aliases = spawn_bg(async { tokio::task::spawn_blocking(api::user_aliases).await })
+            .await
+            .ok()
+            .and_then(|r| r.ok());
         store.update(cx, |s, cx| {
             if !s.logged_in || s.session_gen != sess_gen {
                 return;
