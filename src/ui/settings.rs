@@ -9,10 +9,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
+use crate::ui::zoom::{logical, px, Zoom};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, ElementId, Entity, FontWeight, ImageSource,
     MouseButton, ObjectFit, Pixels, Render, ScrollHandle, SharedString, Subscription, Window,
-    canvas, div, img, linear_color_stop, linear_gradient, px, relative,
+    canvas, div, img, linear_color_stop, linear_gradient, relative,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -587,15 +588,17 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
 
 fn grouped_seg_row(
     kind: IconKind,
-    title: &'static str,
+    title: impl Into<SharedString>,
     with_top_divider: bool,
     pal: Palette,
     leading: Option<AnyElement>,
     options: Vec<AnyElement>,
 ) -> AnyElement {
+    let title = title.into();
     let pill_bg = pal.control_track;
     let mut seg_wrap = div()
         .w(px(282.0))
+        .max_w_full()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -618,6 +621,7 @@ fn grouped_seg_row(
             d.border_t_1().border_color(pal.line_soft)
         })
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(10.0))
@@ -2246,6 +2250,12 @@ impl SettingsModalView {
         let st_noti = self.store.clone();
         let st_preview = self.store.clone();
         let st_focus = self.store.clone();
+        let zoom_button = |id: &'static str, label, action: Zoom| {
+            let store = self.store.clone();
+            seg_btn(id, None, label, false, pal, move |_, cx| {
+                action.apply(&store, cx);
+            })
+        };
 
         let appearance_group = div()
             .w_full()
@@ -2255,11 +2265,22 @@ impl SettingsModalView {
             .border_color(pal.border)
             .flex()
             .flex_col()
+            .child(grouped_seg_row(
+                IconKind::ZoomIn,
+                format!("{} · {}%", t(lang, "Thu phóng", "Zoom"), cfg.ui_zoom),
+                false,
+                pal,
+                vec![
+                    zoom_button("set-zoom-out", "−", Zoom::Out),
+                    zoom_button("set-zoom-reset", t(lang, "Đặt lại", "Reset"), Zoom::Reset),
+                    zoom_button("set-zoom-in", "+", Zoom::In),
+                ],
+            ))
             // 1. Ngôn ngữ giao diện (Tiếng Việt / English)
             .child(grouped_seg_row(
                 IconKind::Globe,
                 t(lang, "Ngôn ngữ", "Language"),
-                false,
+                true,
                 pal,
                 None,
                 vec![
@@ -6335,8 +6356,8 @@ impl Render for SettingsModalView {
             SettingsTab::System => self.render_system_tab(lang, &cfg, &update_state, pal, cx),
         };
 
-        let vp_h = f32::from(window.viewport_size().height);
-        let modal_h = (vp_h - 68.0).clamp(560.0, 760.0);
+        let vp_h = logical(window.viewport_size().height);
+        let modal_h = (vp_h - 68.0).clamp(200.0, 760.0);
 
         if self.release_preview_open {
             return self.render_release_notes_preview(lang, &update_state, modal_h, pal, cx);
@@ -6345,6 +6366,7 @@ impl Render for SettingsModalView {
         let card = div()
             .relative()
             .w(px(580.0))
+            .max_w_full()
             .h(px(modal_h))
             .max_h(px(780.0))
             .rounded(px(16.0))

@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use gpui::prelude::*;
+use crate::ui::zoom::{logical, px};
 use gpui::{
     AnyElement, App, AsyncApp, Background, BoxShadow, ElementId, Entity, FontWeight, Hsla,
     ImageSource, MouseButton, ObjectFit, SharedString, Window, div, img, linear_color_stop,
-    linear_gradient, point, px,
+    linear_gradient, point,
 };
 use gpui_component::text::TextView;
 use gpui_component::tooltip::Tooltip;
@@ -1435,7 +1436,7 @@ fn extract_card_bg_color(bg: &str) -> Option<Hsla> {
 /// Ước lượng chiều rộng thực tế của khung chat hiện tại (trừ Rail 64px, Sidebar/Info khi không overlay)
 /// để mọi bong bóng tin nhắn, ảnh, album, quote luôn co gọn thông minh như Zalo mobile khi kéo hẹp cửa sổ.
 fn chat_pane_width(store: &Entity<AppStore>, window: &Window, cx: &App) -> f32 {
-    let vp_w = f32::from(window.viewport_size().width);
+    let vp_w = logical(window.viewport_size().width);
     let s = store.read(cx);
     let vw = if vp_w > 100.0 {
         vp_w
@@ -2644,8 +2645,8 @@ fn render_hover_toolbar(
             t(lang, "Thả cảm xúc", "Add reaction"),
             IconKind::Smile,
             Box::new(move |ev, _, cx| {
-                let x = f32::from(ev.position.x) as f64;
-                let y = f32::from(ev.position.y) as f64;
+                let x = logical(ev.position.x) as f64;
+                let y = logical(ev.position.y) as f64;
                 st_react.update(cx, |s, cx| {
                     s.close_popovers();
                     s.react_at = (x, y);
@@ -2685,8 +2686,8 @@ fn render_hover_toolbar(
             t(lang, "Thêm tuỳ chọn", "More actions"),
             IconKind::MoreHoriz,
             Box::new(move |ev, _, cx| {
-                let x = f32::from(ev.position.x) as f64;
-                let y = f32::from(ev.position.y) as f64;
+                let x = logical(ev.position.x) as f64;
+                let y = logical(ev.position.y) as f64;
                 st_more.update(cx, |s, cx| {
                     s.close_popovers();
                     s.msg_menu = Some((idx, x, y));
@@ -3745,8 +3746,8 @@ fn album_row_plan(count: usize, first_is_wide: bool) -> Vec<(usize, f32)> {
 }
 
 fn open_bubble_menu(store: &Entity<AppStore>, msg_idx: usize, ev: &gpui::MouseDownEvent, cx: &mut App) {
-    let x = f32::from(ev.position.x) as f64;
-    let y = f32::from(ev.position.y) as f64;
+    let x = logical(ev.position.x) as f64;
+    let y = logical(ev.position.y) as f64;
     store.update(cx, |s, cx| {
         s.close_popovers();
         s.msg_menu = Some((msg_idx, x, y));

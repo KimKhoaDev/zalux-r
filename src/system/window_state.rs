@@ -101,6 +101,8 @@ pub struct ShellSettings {
     pub oled_dark: bool,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
+    /// Tỷ lệ hiển thị toàn bộ giao diện (%).
+    pub ui_zoom: u16,
     /// Cỡ chữ tin nhắn: `"sm"` | `"md"` | `"lg"`.
     pub font_size: String,
     /// Phông chữ giao diện: `"system"` (mặc định OS sắc nét như Chrome) | `"inter"` | `"be_vietnam_pro"` | `"custom:<sha256>"`.
@@ -204,6 +206,7 @@ impl Default for ShellSettings {
             theme: "dark".into(),
             oled_dark: false,
             lang: "vi".into(),
+            ui_zoom: 100,
             font_size: "md".into(),
             font_family: "system".into(),
             send_on_enter: true,
@@ -249,6 +252,9 @@ fn valid_font_family(key: &str) -> bool {
 }
 
 impl ShellSettings {
+    pub const ZOOM_MIN: u16 = 80;
+    pub const ZOOM_MAX: u16 = 160;
+
     /// Đếm số lớp bảo vệ riêng tư đang bật (0..=3).
     pub fn privacy_count(&self) -> usize {
         [self.hide_typing, self.hide_delivered, self.hide_seen]
@@ -319,6 +325,13 @@ impl ShellSettings {
                     if let Some(s) = v.as_str() {
                         if matches!(s, "vi" | "en") {
                             out.lang = s.to_string();
+                        }
+                    }
+                }
+                "ui_zoom" => {
+                    if let Some(percent) = v.as_u64().and_then(|n| u16::try_from(n).ok()) {
+                        if (Self::ZOOM_MIN..=Self::ZOOM_MAX).contains(&percent) {
+                            out.ui_zoom = percent;
                         }
                     }
                 }
@@ -560,6 +573,9 @@ impl ShellSettings {
         }
         if !matches!(self.lang.as_str(), "vi" | "en") {
             self.lang = "vi".to_string();
+        }
+        if !(Self::ZOOM_MIN..=Self::ZOOM_MAX).contains(&self.ui_zoom) {
+            self.ui_zoom = 100;
         }
         if !matches!(self.font_size.as_str(), "sm" | "md" | "lg") {
             self.font_size = "md".to_string();
@@ -1122,6 +1138,7 @@ mod tests {
             theme: "light".into(),
             oled_dark: false,
             lang: "en".into(),
+            ui_zoom: 130,
             font_size: "lg".into(),
             font_family: "inter".into(),
             send_on_enter: false,
@@ -1169,8 +1186,9 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 38);
+        assert_eq!(obj.len(), 39);
         assert_eq!(v["oled_dark"], false);
+        assert_eq!(v["ui_zoom"], 130);
         assert_eq!(v["sidebar_bubble_timer_bar"], false);
         assert_eq!(v["primary_color"], "#eab308");
         assert_eq!(v["sidebar_reveal_mode"], "hover");
@@ -1235,6 +1253,20 @@ mod tests {
         assert!(loaded.oled_dark);
         assert_eq!(loaded.theme, "system");
         assert_eq!(loaded.merged_with_patch(&serde_json::json!({"oled_dark":"yes"})), on);
+    }
+
+    #[test]
+    fn ui_zoom_defaults_and_rejects_invalid_settings() {
+        let old: ShellSettings = serde_json::from_str(r#"{"lang":"en"}"#).unwrap();
+        assert_eq!(old.ui_zoom, 100);
+        let zoomed = old.merged_with_patch(&serde_json::json!({"ui_zoom": 140}));
+        assert_eq!(zoomed.ui_zoom, 140);
+        for invalid in [0, 79, 161, 65536] {
+            let patch = serde_json::json!({"ui_zoom": invalid});
+            assert_eq!(zoomed.merged_with_patch(&patch).ui_zoom, 140);
+        }
+        let invalid = ShellSettings { ui_zoom: 0, ..zoomed };
+        assert_eq!(invalid.sanitized().ui_zoom, 100);
     }
 
     #[test]

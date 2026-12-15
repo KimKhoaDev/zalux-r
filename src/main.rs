@@ -67,7 +67,11 @@ fn open_main_window(
     } else {
         (boot_win.inner_w, boot_win.inner_h, boot_win.maximized)
     };
-    let win_size = size(px(w as f32), px(h as f32));
+    let win_size = if logged_in || boot_win.has_saved_session {
+        size(px(w as f32), px(h as f32))
+    } else {
+        ui::zoom::window_size(w, h, cx.primary_display().as_deref())
+    };
     let mut bounds = Bounds::centered(None, win_size, cx);
     if logged_in || boot_win.has_saved_session {
         if let Some((x, y)) = system::saved_chat_window_origin() {
@@ -85,7 +89,7 @@ fn open_main_window(
                 })
                 .collect();
             if system::window_state::position_is_sane(x as i32, y as i32, &monitors) {
-                bounds.origin = gpui::point(px(x as f32), px(y as f32));
+                bounds.origin = gpui::point(gpui::px(x as f32), gpui::px(y as f32));
             }
         }
     }
@@ -489,6 +493,7 @@ fn main() {
         });
 
         let store = cx.new(|_| app::AppStore::new());
+        ui::zoom::init(store.clone(), cx);
         let (initial_theme, initial_font, initial_primary) = {
             let s = store.read(cx);
             (

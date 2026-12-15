@@ -632,11 +632,14 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
         && (mode_changed
             || SYNCED_THEME_STATE.load(Ordering::Relaxed) != target_tag
             || SYNCED_PRIMARY_RGB.load(Ordering::Relaxed) != active_primary
-            || Theme::global(cx).font_family != active_font)
+            || Theme::global(cx).font_family != active_font
+            || Theme::global(cx).font_size != super::zoom::px(16.0))
     {
         let pal = palette(theme);
         Theme::update(cx, |th| {
             th.font_family = active_font;
+            th.font_size = super::zoom::px(16.0);
+            th.mono_font_size = super::zoom::px(13.0);
             apply_component_palette(th, pal);
         });
         SYNCED_THEME_STATE.store(target_tag, Ordering::Relaxed);
