@@ -729,10 +729,24 @@ pub async fn hydrate_threads_local_instant_async(store: Entity<AppStore>, cx: &m
     if skip {
         return;
     }
-    let mut local = spawn_bg(api::threads_local_instant_async())
-        .await
-        .unwrap_or_default();
+    let (mut local, aliases_opt) = match spawn_bg(async {
+        let local = api::threads_local_instant_async().await;
+        let aliases = tokio::task::spawn_blocking(api::user_aliases).await.ok();
+        (local, aliases)
+    })
+    .await
+    {
+        Ok(pair) => pair,
+        Err(_) => (Vec::new(), None),
+    };
     if local.is_empty() {
+        if let Some(aliases) = aliases_opt.filter(|m| !m.is_empty()) {
+            store.update(cx, |s, cx| {
+                if s.logged_in && s.session_gen == sess_gen && s.set_user_aliases(aliases) {
+                    cx.notify();
+                }
+            });
+        }
         return;
     }
     let first_id = cx.update(|cx| {
@@ -762,6 +776,9 @@ pub async fn hydrate_threads_local_instant_async(store: Entity<AppStore>, cx: &m
         store.update(cx, |s, cx| {
             s.conv_labels = labels;
             s.threads = local;
+            if let Some(aliases) = aliases_opt {
+                s.set_user_aliases(aliases);
+            }
             s.sync_unread_badge();
             cx.notify();
         });
