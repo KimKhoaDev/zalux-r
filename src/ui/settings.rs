@@ -498,11 +498,47 @@ fn seg_btn(
     btn.child(label).into_any_element()
 }
 
+fn oled_button(store: Entity<AppStore>, lang: Lang, pal: Palette) -> AnyElement {
+    let tip = t(
+        lang,
+        "Đen thuần OLED · Dùng nền đen tuyệt đối khi giao diện tối",
+        "OLED black · Use a pure black background in dark mode",
+    );
+    let (bg, fg) = if pal.is_oled {
+        (pal.accent, pal.accent_ink)
+    } else {
+        (pal.control_track, pal.text2)
+    };
+    div()
+        .id("set-oled-dark")
+        .size(px(34.0))
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(if pal.is_oled { pal.accent } else { pal.border_strong })
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .when(!pal.is_dark, |d| d.opacity(0.42))
+        .when(pal.is_dark, |d| {
+            d.cursor_pointer()
+                .hover(move |s| s.border_color(pal.accent_fg))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    apply_shell_patch(&store, json!({ "oled_dark": !pal.is_oled }), Some(window), cx);
+                })
+        })
+        .child(icon(IconKind::Contrast, 18.0, fg))
+        .into_any_element()
+}
+
 fn grouped_seg_row(
     kind: IconKind,
     title: &'static str,
     with_top_divider: bool,
     pal: Palette,
+    accessory: Option<AnyElement>,
     options: Vec<AnyElement>,
 ) -> AnyElement {
     let pill_bg = pal.control_track;
@@ -559,7 +595,14 @@ fn grouped_seg_row(
                         .child(title),
                 ),
         )
-        .child(seg_wrap)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .children(accessory)
+                .child(seg_wrap),
+        )
         .into_any_element()
 }
 
@@ -2137,7 +2180,6 @@ impl SettingsModalView {
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
-        let st_oled = self.store.clone();
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
@@ -2166,6 +2208,7 @@ impl SettingsModalView {
                 t(lang, "Ngôn ngữ", "Language"),
                 false,
                 pal,
+                None,
                 vec![
                     seg_btn(
                         "set-lang-vi",
@@ -2211,6 +2254,7 @@ impl SettingsModalView {
                 t(lang, "Giao diện", "Theme"),
                 true,
                 pal,
+                Some(oled_button(self.store.clone(), lang, pal)),
                 vec![
                     seg_btn(
                         "set-theme-dark",
@@ -2259,25 +2303,6 @@ impl SettingsModalView {
                     ),
                 ],
             ))
-            .when(pal.is_dark, |group| {
-                group.child(grouped_toggle_row(
-                    "set-oled-dark",
-                    IconKind::Moon,
-                    t(lang, "Đen thuần OLED", "OLED black"),
-                    t(
-                        lang,
-                        "Dùng nền đen tuyệt đối khi giao diện tối",
-                        "Use a pure black background in dark mode",
-                    ),
-                    cfg.oled_dark,
-                    false,
-                    true,
-                    pal,
-                    move |enabled, window, cx| {
-                        apply_shell_patch(&st_oled, json!({ "oled_dark": enabled }), Some(window), cx);
-                    },
-                ))
-            })
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({
                 let font_choices: [(&'static str, &'static str); 3] = [
@@ -2503,6 +2528,7 @@ impl SettingsModalView {
                 t(lang, "Cỡ chữ tin nhắn", "Font size"),
                 true,
                 pal,
+                None,
                 vec![
                     seg_btn(
                         "set-font-sm",
