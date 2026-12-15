@@ -811,7 +811,23 @@ pub async fn load_threads_async(store: Entity<AppStore>, cx: &mut AsyncApp) {
     if !started {
         return;
     }
-    let res = spawn_bg(api::threads()).await;
+    let (res, aliases_opt) = match spawn_bg(async {
+        let threads_fut = api::threads();
+        let aliases_fut = tokio::task::spawn_blocking(api::user_aliases);
+        tokio::join!(threads_fut, aliases_fut)
+    })
+    .await
+    {
+        Ok((threads_res, aliases_res)) => (Ok(threads_res), aliases_res.ok()),
+        Err(e) => (Err(e), None),
+    };
+    if let Some(aliases) = aliases_opt {
+        store.update(cx, |s, cx| {
+            if s.logged_in && s.session_gen == sess_gen && s.set_user_aliases(aliases) {
+                cx.notify();
+            }
+        });
+    }
     match res {
         Ok(Ok(mut list)) => {
             let outcome = cx.update(|cx| {

@@ -959,7 +959,13 @@ fn sender_avatar_for_msg(
     let mut name = msg.sender.trim().to_string();
     let mut avatar = String::new();
 
+    let mut global = "";
+    let mut eff_uid = if valid_uid { uid } else { "" };
     if let Some(mm) = member_index.resolve(uid, &name) {
+        global = mm.global.as_str();
+        if eff_uid.is_empty() && !mm.uid.trim().is_empty() && mm.uid.trim() != "0" {
+            eff_uid = mm.uid.trim();
+        }
         if !mm.avatar.trim().is_empty() && !mm.avatar.ends_with("/default") {
             avatar = mm.avatar.trim().to_string();
         }
@@ -1006,6 +1012,10 @@ fn sender_avatar_for_msg(
                 }
             }
         }
+    }
+    // Alias thắng tên gốc (chỉ hiển thị, tra cứu O(1) từ AppStore.user_aliases).
+    if let Some(al) = store.alias_of(eff_uid, global) {
+        name = al.to_string();
     }
     let ini = initials(&name);
     (avatar, name, ini)
@@ -2712,11 +2722,6 @@ fn render_tick(m: &api::Message, idx: usize, pal: Palette, lang: Lang) -> AnyEle
 fn resolve_quote_owner_name(s: &AppStore, raw_owner: &str, raw_owner_id: &str, lang: Lang) -> String {
     let owner = raw_owner.trim();
     let oid = raw_owner_id.trim();
-    let needs_resolve =
-        owner.is_empty() || (!oid.is_empty() && api::looks_unresolved_uid_name(owner, oid));
-    if !needs_resolve {
-        return owner.to_string();
-    }
     if !oid.is_empty() && oid != "0" {
         let my_uid = if !s.my_uid.trim().is_empty() {
             s.my_uid.trim()
@@ -2726,6 +2731,21 @@ fn resolve_quote_owner_name(s: &AppStore, raw_owner: &str, raw_owner_id: &str, l
         if !my_uid.is_empty() && oid == my_uid {
             return t(lang, "Bạn", "You").to_string();
         }
+        let global = s
+            .group_member_index
+            .get_by_uid(oid)
+            .map(|mm| mm.global.as_str())
+            .unwrap_or("");
+        if let Some(al) = s.alias_of(oid, global) {
+            return al.to_string();
+        }
+    }
+    let needs_resolve =
+        owner.is_empty() || (!oid.is_empty() && api::looks_unresolved_uid_name(owner, oid));
+    if !needs_resolve {
+        return owner.to_string();
+    }
+    if !oid.is_empty() && oid != "0" {
         if let Some(mm) = s.group_member_index.get_by_uid(oid) {
             let n = mm.name.trim();
             if !n.is_empty() && !api::looks_unresolved_uid_name(n, oid) {
@@ -7441,6 +7461,43 @@ fn set_hovered_link(key: &str, part_idx: usize, hovered: bool) -> bool {
     }
 }
 
+/// Thay tên hiển thị của các đoạn `@mention` thành `@<biệt danh>` bằng tra cứu O(1)
+/// từ `AppStore::alias_of` (giữ nguyên `@All` và không sửa dữ liệu tin nhắn gốc).
+fn apply_aliases_to_mention_segments(
+    store: &AppStore,
+    segs: &mut [MentionSegment],
+    member_index: &api::GroupMemberIndex,
+) {
+    if store.user_aliases.is_empty() {
+        return;
+    }
+    for seg in segs.iter_mut() {
+        let MentionSegment::Mention { text, uid, is_all } = seg else {
+            continue;
+        };
+        if *is_all {
+            continue;
+        }
+        let raw_name = text.trim_start_matches('@').trim();
+        let uid_trimmed = uid.trim();
+        let (eff_uid, global) =
+            if !uid_trimmed.is_empty() && uid_trimmed != "0" && uid_trimmed != "-1" {
+                let g = member_index
+                    .get_by_uid(uid_trimmed)
+                    .map(|mm| mm.global.as_str())
+                    .unwrap_or("");
+                (uid_trimmed, g)
+            } else if let Some(mm) = member_index.resolve("", raw_name) {
+                (mm.uid.trim(), mm.global.as_str())
+            } else {
+                ("", "")
+            };
+        if let Some(alias) = store.alias_of(eff_uid, global) {
+            *text = format!("@{alias}");
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_mention_rich_text(
     store: &Entity<AppStore>,
@@ -7454,7 +7511,7 @@ fn render_mention_rich_text(
     msg_idx: usize,
     cx: &mut App,
 ) -> AnyElement {
-    let segs = if !mentions.is_empty() || !text.contains('@') {
+    let mut segs = if !mentions.is_empty() || !text.contains('@') {
         split_mentions(text, mentions, &[])
     } else {
         let s = store.read(cx);
@@ -7467,6 +7524,8 @@ fn render_mention_rich_text(
     if !has_mention {
         return render_bubble_rich_text(store, text, font_px, max_inner_w, color, pal, cx);
     }
+
+    apply_aliases_to_mention_segments(store.read(cx), &mut segs, member_index);
 
     let seed = hash_u64(text) ^ (msg_idx as u64 * 131);
     let emoji_px = (font_px * 1.24).round().clamp(16.0, 24.0);
@@ -7481,7 +7540,14 @@ fn render_mention_rich_text(
         .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
     if !has_inline_emoji {
         let (html, mention_targets) = build_mention_rich_html(&segs, member_index);
-        let fit_w = text
+        let display_text: String = segs
+            .iter()
+            .map(|seg| match seg {
+                MentionSegment::Text(t) => t.as_str(),
+                MentionSegment::Mention { text, .. } => text.as_str(),
+            })
+            .collect();
+        let fit_w = display_text
             .split('\n')
             .map(|line| estimate_plain_line_px(line, font_px, max_inner_w))
             .fold(44.0f32, f32::max);
@@ -7984,5 +8050,59 @@ mod tests {
         assert!(short_w < 20.0, "inline run width should stay tight: {short_w}");
         let long_w = estimate_inline_run_px("Đoạn văn bản rất dài vượt quá khung hiển thị tối đa", 14.0, 120.0);
         assert!((long_w - 120.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn group_sender_quote_and_mentions_use_o1_user_aliases_and_preserve_self() {
+        let mut s = AppStore::new();
+        s.my_uid = "u_me".into();
+        let mut aliases = std::collections::HashMap::new();
+        aliases.insert("u_me".into(), "Biệt danh tự đặt".into());
+        aliases.insert("u_dam".into(), "Anh Đam (Admin)".into());
+        aliases.insert("u_hung".into(), "Hưng — Web".into());
+        s.set_user_aliases(aliases);
+
+        let msg = api::Message {
+            sender: "Hoàng Văn Đam".into(),
+            sender_uid: "u_dam".into(),
+            ..Default::default()
+        };
+        let empty_idx = api::GroupMemberIndex::default();
+        let (_, display_name, _) =
+            sender_avatar_for_msg(&s, &msg, true, "", "NhiemVuCheo.Com", &empty_idx);
+        assert_eq!(display_name, "Anh Đam (Admin)");
+
+        // Quote của chính mình phải luôn trả "Bạn" kể cả khi map alias có key my_uid.
+        assert_eq!(
+            resolve_quote_owner_name(&s, "Tôi", "u_me", crate::i18n::Lang::Vi),
+            "Bạn"
+        );
+        assert_eq!(
+            resolve_quote_owner_name(&s, "Hưng Trần", "u_hung", crate::i18n::Lang::Vi),
+            "Hưng — Web"
+        );
+
+        let mut segs = vec![
+            MentionSegment::Mention {
+                text: "@Hoàng Văn Đam".into(),
+                uid: "u_dam".into(),
+                is_all: false,
+            },
+            MentionSegment::Text(" chào anh".into()),
+            MentionSegment::Mention {
+                text: "@All".into(),
+                uid: "-1".into(),
+                is_all: true,
+            },
+        ];
+        apply_aliases_to_mention_segments(&s, &mut segs, &empty_idx);
+        assert!(matches!(
+            &segs[0],
+            MentionSegment::Mention { text, .. } if text == "@Anh Đam (Admin)"
+        ));
+        assert!(matches!(
+            &segs[2],
+            MentionSegment::Mention { text, is_all: true, .. } if text == "@All"
+        ));
     }
 }
