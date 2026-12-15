@@ -3044,7 +3044,7 @@ fn render_bubble_body(
 
     // 7. ZStyle / RTF Document (`m.rtf`)
     if let Some(doc) = msg.rtf.as_ref().filter(|d| d.is_renderable()) {
-        return render_rtf_document(store, doc, font_px, inner_text_max_w, pal, lang, cx);
+        return render_rtf_document(store, doc, font_px, inner_text_max_w, pal, lang, idx, cx);
     }
 
     // 8. Văn bản thường + @mentions + Zalo emoji sprites + link clickable + link preview + bank card
@@ -6698,6 +6698,7 @@ fn rtf_line_has_inline_emoji(line: &zalo_app::rtf::RtfLine) -> bool {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_rtf_document(
     store: &Entity<AppStore>,
     doc: &zalo_app::rtf::RtfDocument,
@@ -6705,6 +6706,7 @@ fn render_rtf_document(
     inner_text_max_w: f32,
     pal: Palette,
     lang: Lang,
+    msg_idx: usize,
     cx: &mut App,
 ) -> AnyElement {
     let card_bg = doc.card_bg.as_deref().and_then(extract_card_bg_gradient);
@@ -6756,6 +6758,7 @@ fn render_rtf_document(
 
     let seed = {
         let mut h = DefaultHasher::new();
+        msg_idx.hash(&mut h);
         doc.lines.len().hash(&mut h);
         for l in &doc.lines {
             for r in &l.runs {
@@ -6812,53 +6815,87 @@ fn render_rtf_document(
         if uniform_line {
             let mut html = String::with_capacity(128);
             let mut plain_acc = String::new();
-            match line.list {
-                zalo_app::rtf::RtfListKind::Unordered => {
-                    html.push_str("<b>• </b>");
-                    plain_acc.push_str("• ");
-                }
+            for run in &line.runs {
+                append_rtf_run_html(&mut html, run);
+                plain_acc.push_str(&run.text);
+            }
+            let marker_el: Option<(AnyElement, f32)> = match line.list {
+                zalo_app::rtf::RtfListKind::Unordered => Some((
+                    div()
+                        .pr(px(6.0))
+                        .flex_shrink_0()
+                        .text_size(px(first_fsz))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(pal.accent_fg)
+                        .child("•")
+                        .into_any_element(),
+                    16.0,
+                )),
                 zalo_app::rtf::RtfListKind::Ordered => {
                     let ord_num = ord_counters
                         .get(&(line.indent / 16))
                         .copied()
                         .unwrap_or(0);
-                    let prefix = format!("{ord_num}. ");
-                    html.push_str("<b>");
-                    html.push_str(&prefix);
-                    html.push_str("</b>");
-                    plain_acc.push_str(&prefix);
+                    let marker = format!("{ord_num}.");
+                    let mw = estimate_inline_run_px(&marker, first_fsz, 64.0) + 6.0;
+                    Some((
+                        div()
+                            .pr(px(6.0))
+                            .flex_shrink_0()
+                            .text_size(px(first_fsz))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .child(marker)
+                            .into_any_element(),
+                        mw,
+                    ))
                 }
-                zalo_app::rtf::RtfListKind::None => {}
-            }
-            for run in &line.runs {
-                append_rtf_run_html(&mut html, run);
-                plain_acc.push_str(&run.text);
-            }
-            let fit_w = estimate_plain_line_px(&plain_acc, first_fsz, line_max_w);
+                zalo_app::rtf::RtfListKind::None => None,
+            };
+            let marker_w = marker_el.as_ref().map(|(_, w)| *w).unwrap_or(0.0);
+            let avail_w = (line_max_w - marker_w).max(60.0);
+            let fit_w = estimate_plain_line_px(&plain_acc, first_fsz, avail_w);
             let line_h = px((first_fsz * 1.38).round());
             let tv_id = ElementId::Name(SharedString::from(format!(
                 "rtf-tv-{seed:x}-{line_idx}"
             )));
-            wrap = wrap.child(
-                div()
-                    .pl(px(line.indent as f32))
-                    .w(px(fit_w + line.indent as f32))
-                    .max_w(px(inner_text_max_w))
-                    .min_w(px(0.0))
-                    .child(
-                        TextView::html(tv_id, html)
-                            .selectable(true)
-                            .text_size(px(first_fsz))
-                            .line_height(line_h)
-                            .text_color(first_fg)
-                            .on_link_click(|href, _ev, _win, _cx| {
-                                let target = href.as_ref();
-                                if target.starts_with("http://") || target.starts_with("https://") {
-                                    crate::app::open_external(target);
-                                }
-                            }),
-                    ),
-            );
+            let tv_box = div()
+                .w(px(fit_w))
+                .max_w(px(avail_w))
+                .min_w(px(0.0))
+                .child(
+                    TextView::html(tv_id, html)
+                        .selectable(true)
+                        .text_size(px(first_fsz))
+                        .line_height(line_h)
+                        .text_color(first_fg)
+                        .on_link_click(|href, _ev, _win, _cx| {
+                            let target = href.as_ref();
+                            if target.starts_with("http://") || target.starts_with("https://") {
+                                crate::app::open_external(target);
+                            }
+                        }),
+                );
+            if let Some((marker, _)) = marker_el {
+                wrap = wrap.child(
+                    div()
+                        .pl(px(line.indent as f32))
+                        .max_w(px(inner_text_max_w))
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_baseline()
+                        .child(marker)
+                        .child(tv_box),
+                );
+            } else {
+                wrap = wrap.child(
+                    div()
+                        .pl(px(line.indent as f32))
+                        .max_w(px(inner_text_max_w))
+                        .min_w(px(0.0))
+                        .child(tv_box),
+                );
+            }
             continue;
         }
 
@@ -6915,7 +6952,7 @@ fn render_rtf_document(
             if !run_has_emoji && run_bg.is_none() && !run.text.is_empty() {
                 let mut html = String::with_capacity(run.text.len() + 16);
                 append_rtf_run_html(&mut html, run);
-                let fit_w = estimate_plain_line_px(&run.text, fsz, line_max_w);
+                let fit_w = estimate_inline_run_px(&run.text, fsz, line_max_w);
                 let line_h = px((fsz * 1.38).round());
                 let tv_id = ElementId::Name(SharedString::from(format!(
                     "rtf-run-tv-{seed:x}-{line_idx}-{ri}"
@@ -7121,9 +7158,9 @@ fn split_url_wrap_chunks(url: &str) -> Vec<&str> {
 /// Ước lượng độ rộng tự nhiên cho 1 dòng text để `TextView::html` (mặc định giãn `w_full`)
 /// co gọn vừa khít nội dung như bong bóng nhắn tin ngắn (vd "Cuộc gọi nhóm đã kết thúc")
 /// thay vì bị kéo dài dư thừa sang phải, trong khi vẫn tự bó sát vào `max_inner_w` trên cửa sổ hẹp.
-fn estimate_plain_line_px(line: &str, font_px: f32, max_inner_w: f32) -> f32 {
+fn estimate_text_em_units(s: &str) -> f32 {
     let mut units = 0.0f32;
-    for ch in line.chars() {
+    for ch in s.chars() {
         units += match ch {
             ' ' | 'i' | 'l' | 'I' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ':' | ';' | '!' | '\'' => 0.36,
             'm' | 'w' | 'M' | 'W' => 0.90,
@@ -7132,8 +7169,21 @@ fn estimate_plain_line_px(line: &str, font_px: f32, max_inner_w: f32) -> f32 {
             _ => 0.59,
         };
     }
+    units
+}
+
+fn estimate_plain_line_px(line: &str, font_px: f32, max_inner_w: f32) -> f32 {
+    let units = estimate_text_em_units(line);
     let cap = max_inner_w.clamp(120.0, 514.0);
     (units * font_px + 20.0).clamp(44.0, cap)
+}
+
+/// Ước lượng độ rộng sát chữ cho từng inline run (không cộng đệm +20px hay ép sàn 44px
+/// như cả dòng đầy đủ, tránh tạo khoảng trống thừa giữa các đoạn khác màu trên cùng một dòng).
+fn estimate_inline_run_px(text: &str, font_px: f32, max_w: f32) -> f32 {
+    let units = estimate_text_em_units(text);
+    let cap = max_w.max(6.0);
+    (units * font_px + 3.0).clamp(4.0, cap)
 }
 
 /// Dựng 1 dòng văn bản thường hỗ trợ bôi đen chọn chữ bằng chuột + `Ctrl+C`.
@@ -7928,5 +7978,11 @@ mod tests {
         assert!(html.ends_with("</i></b>"));
         assert!(html.contains("&lt;link&gt;"));
         assert!(html.contains("<a href=\"https://zalo.me/test\">https://zalo.me/test</a>"));
+
+        // Inline run ngắn ("A") không được ép sàn 44px như cả dòng đầy đủ.
+        let short_w = estimate_inline_run_px("A", 14.0, 300.0);
+        assert!(short_w < 20.0, "inline run width should stay tight: {short_w}");
+        let long_w = estimate_inline_run_px("Đoạn văn bản rất dài vượt quá khung hiển thị tối đa", 14.0, 120.0);
+        assert!((long_w - 120.0).abs() < 0.01);
     }
 }
