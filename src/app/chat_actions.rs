@@ -729,10 +729,24 @@ pub async fn hydrate_threads_local_instant_async(store: Entity<AppStore>, cx: &m
     if skip {
         return;
     }
-    let mut local = spawn_bg(api::threads_local_instant_async())
-        .await
-        .unwrap_or_default();
+    let (mut local, aliases_opt) = match spawn_bg(async {
+        let local = api::threads_local_instant_async().await;
+        let aliases = tokio::task::spawn_blocking(api::user_aliases).await.ok();
+        (local, aliases)
+    })
+    .await
+    {
+        Ok(pair) => pair,
+        Err(_) => (Vec::new(), None),
+    };
     if local.is_empty() {
+        if let Some(aliases) = aliases_opt.filter(|m| !m.is_empty()) {
+            store.update(cx, |s, cx| {
+                if s.logged_in && s.session_gen == sess_gen && s.set_user_aliases(aliases) {
+                    cx.notify();
+                }
+            });
+        }
         return;
     }
     let first_id = cx.update(|cx| {
@@ -762,6 +776,9 @@ pub async fn hydrate_threads_local_instant_async(store: Entity<AppStore>, cx: &m
         store.update(cx, |s, cx| {
             s.conv_labels = labels;
             s.threads = local;
+            if let Some(aliases) = aliases_opt {
+                s.set_user_aliases(aliases);
+            }
             s.sync_unread_badge();
             cx.notify();
         });
@@ -811,7 +828,25 @@ pub async fn load_threads_async(store: Entity<AppStore>, cx: &mut AsyncApp) {
     if !started {
         return;
     }
-    let res = spawn_bg(api::threads()).await;
+    let (res, aliases_opt) = match spawn_bg(async {
+        let threads_res = api::threads().await;
+        // `api::threads()` gọi `get_aliases().await` và nạp `ALIAS_CACHE` trên RAM,
+        // nên đọc `api::user_aliases` sau khi `threads()` hoàn tất để tránh race đọc cache cũ/rỗng.
+        let aliases_res = tokio::task::spawn_blocking(api::user_aliases).await;
+        (threads_res, aliases_res)
+    })
+    .await
+    {
+        Ok((threads_res, aliases_res)) => (Ok(threads_res), aliases_res.ok()),
+        Err(e) => (Err(e), None),
+    };
+    if let Some(aliases) = aliases_opt {
+        store.update(cx, |s, cx| {
+            if s.logged_in && s.session_gen == sess_gen && s.set_user_aliases(aliases) {
+                cx.notify();
+            }
+        });
+    }
     match res {
         Ok(Ok(mut list)) => {
             let outcome = cx.update(|cx| {
