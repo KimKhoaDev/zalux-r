@@ -1,11 +1,12 @@
-//! Bản JPEG cục bộ không chứa đường dẫn hay EXIF. Luôn làm mờ từ bản này.
+//! Luôn làm mờ từ mẫu gốc hoặc JPEG cục bộ đã bỏ đường dẫn và EXIF.
 use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::RenderImage;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use super::Preset;
 pub use crate::api::WallpaperEffects as Effects;
+use gpui::{size, DevicePixels, RenderImage, SvgRenderer, SvgSize};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 use crate::app::media_cache;
 
@@ -13,7 +14,7 @@ use crate::api::WALLPAPER_MAX_BYTES as MAX_BYTES;
 const EDGE: u32 = 1600;
 
 struct Photo {
-    jpeg: Arc<[u8]>,
+    bytes: Arc<[u8]>,
     image: Arc<RenderImage>,
 }
 
@@ -86,16 +87,35 @@ impl Picture {
         Self::render(normalize(&bytes)?.into(), Effects::default())
     }
 
-    pub(super) fn render(jpeg: Arc<[u8]>, effects: Effects) -> Option<Self> {
+    pub(super) fn render(bytes: Arc<[u8]>, effects: Effects) -> Option<Self> {
         if effects.opacity > 100 || effects.brightness.unsigned_abs() > 50 || effects.blur > 16 {
             return None;
         }
-        let mut reader = ImageReader::with_format(Cursor::new(&*jpeg), ImageFormat::Jpeg);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(EDGE);
-        limits.max_image_height = Some(EDGE);
-        reader.limits(limits);
-        let mut pixels = reader.decode().ok()?;
+        let mut pixels = if let Some(id) = Preset::from_svg(&bytes) {
+            let renderer = SvgRenderer::new(Arc::new(()));
+            let svg = renderer.parse_svg(id.svg()).ok()?;
+            let size = size(DevicePixels(1200), DevicePixels(900));
+            let image = renderer
+                .render_parsed(&svg, SvgSize::ExactSize(size))
+                .ok()?;
+            if effects.blur == 0 {
+                return Some(Self {
+                    photo: Arc::new(Photo { bytes, image }),
+                    effects,
+                });
+            }
+            // GPUI trả BGRA, đổi lại RGBA trước khi qua cùng pipeline làm mờ với ảnh nhập.
+            let mut rgba = image.as_bytes(0)?.to_vec();
+            media_cache::rgba_to_bgra_in_place(&mut rgba);
+            image::RgbaImage::from_raw(1200, 900, rgba)?.into()
+        } else {
+            let mut reader = ImageReader::with_format(Cursor::new(&*bytes), ImageFormat::Jpeg);
+            let mut limits = Limits::default();
+            limits.max_image_width = Some(EDGE);
+            limits.max_image_height = Some(EDGE);
+            reader.limits(limits);
+            reader.decode().ok()?
+        };
         if effects.blur > 0 {
             pixels = pixels.fast_blur(f32::from(effects.blur));
         }
@@ -105,7 +125,7 @@ impl Picture {
             pixels.into_rgba8().into_raw(),
         )?;
         Some(Self {
-            photo: Arc::new(Photo { jpeg, image }),
+            photo: Arc::new(Photo { bytes, image }),
             effects,
         })
     }
@@ -117,12 +137,12 @@ impl Picture {
                 effects,
             })
         } else {
-            Self::render(self.photo.jpeg.clone(), effects)
+            Self::render(self.photo.bytes.clone(), effects)
         }
     }
 
     pub fn source(&self) -> (&[u8], Effects) {
-        (&self.photo.jpeg, self.effects)
+        (&self.photo.bytes, self.effects)
     }
 }
 
@@ -159,6 +179,29 @@ mod tests {
     }
 
     #[test]
+    fn bundled_art_renders_and_blur_keeps_the_preset_id() {
+        for id in Preset::ALL {
+            let picture = Picture::render(id.svg().into(), Effects::default()).unwrap();
+            let image = picture.image();
+            let bytes = image.as_bytes(0).unwrap();
+            assert_eq!(bytes.len(), 1200 * 900 * 4);
+            assert!(bytes.chunks_exact(4).all(|p| p[3] == 255));
+            assert!(bytes.chunks_exact(4).any(|p| p != &bytes[..4]));
+        }
+        let original = Picture::render(Preset::Tide.svg().into(), Effects::default()).unwrap();
+        let effects = Effects {
+            opacity: 80,
+            brightness: -25,
+            blur: 4,
+        };
+        let blurred = original.adjust(effects).unwrap();
+        assert_eq!(blurred.source(), (Preset::Tide.svg(), effects));
+        assert_ne!(original.image().as_bytes(0), blurred.image().as_bytes(0));
+        let restored = blurred.adjust(Effects::default()).unwrap();
+        assert_eq!(restored.image().as_bytes(0), original.image().as_bytes(0));
+    }
+
+    #[test]
     fn switching_chat_and_reset_preview_keep_saved_background_separate() {
         use crate::app::wallpaper::{Editor, Wallpapers};
         let picture =
@@ -189,6 +232,8 @@ mod tests {
     #[test]
     fn bounds_input_and_persisted_data() {
         assert!(normalize(b"bad image").is_none());
+        assert!(normalize(Preset::Bamboo.svg()).is_none());
+        assert!(Picture::render(b"<svg/>".as_slice().into(), Effects::default()).is_none());
         assert!(normalize(&vec![0; MAX_BYTES as usize + 1]).is_none());
         assert!(Picture::render(b"invalid".as_slice().into(), Effects::default()).is_none());
         let mut png = Cursor::new(Vec::new());

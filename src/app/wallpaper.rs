@@ -8,6 +8,7 @@ use super::{spawn_bg, tokio_rt, AppStore};
 use crate::api;
 use crate::i18n::t;
 pub use photo::{Effects, Picture};
+pub use zalo_app::db::wallpaper::Preset;
 
 #[derive(Default)]
 struct Slot {
@@ -151,7 +152,7 @@ fn load(store: Entity<AppStore>, tid: Option<String>, cx: &mut App) {
             .spawn_blocking(move || {
                 api::load_wallpaper(&uid, db_gen, tid.as_deref())
                     .map_err(|_| ())?
-                    .map(|(jpeg, effects)| Picture::render(jpeg.into(), effects).ok_or(()))
+                    .map(|(source, effects)| Picture::render(source.into(), effects).ok_or(()))
                     .transpose()
             })
             .await
@@ -213,6 +214,7 @@ pub fn close(store: &Entity<AppStore>, cx: &mut App) {
 #[derive(Clone, Copy)]
 pub enum Change {
     Pick,
+    Preset(Preset),
     Adjust(Effects),
     Reset,
     Save,
@@ -271,6 +273,12 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                 None
             };
             tokio::task::spawn_blocking(move || match change {
+                Change::Preset(id) => {
+                    let effects = draft.map(|p| p.effects).unwrap_or_default();
+                    Picture::render(id.svg().into(), effects)
+                        .map(Some)
+                        .ok_or(())
+                }
                 Change::Pick => Picture::import(&path.ok_or(())?).map(Some).ok_or(()),
                 Change::Adjust(effects) => draft.ok_or(())?.adjust(effects).map(Some).ok_or(()),
                 Change::Save => {

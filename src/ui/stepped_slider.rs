@@ -1,14 +1,21 @@
 //! Các nấc cách đều trên thanh kéo, kể cả khi giá trị không cách đều (vd. 0, 4, 8, 16).
+mod track;
 use super::icons::{icon, IconKind};
 use super::theme::Palette;
 use crate::i18n::{t, Lang};
 use gpui::prelude::*;
-use gpui::{div, px, App, Context, ElementId, Entity, Subscription, Window};
+use gpui::{
+    canvas, div, px, App, Context, ElementId, Entity, FontFeatures, FontWeight, Subscription,
+    Window,
+};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use std::rc::Rc;
+pub use track::Scale;
 
 struct Binding {
     slider: Entity<SliderState>,
+    last_value: i16,
+    on_change: OnChange,
     _subscription: Subscription,
 }
 
@@ -19,6 +26,7 @@ type OnChange = Rc<dyn Fn(i16, &mut App)>;
 pub struct SteppedSlider {
     pub id: ElementId,
     pub label: &'static str,
+    pub scale: Scale,
     pub steps: &'static [i16],
     pub value: i16,
     pub default: i16,
@@ -38,12 +46,17 @@ fn nearest(steps: &[i16], value: i16) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
+fn index(position: f32, steps: &[i16]) -> usize {
+    position.round().clamp(0., (steps.len() - 1) as f32) as usize
+}
+
 impl RenderOnce for SteppedSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             id,
             label,
             steps,
+            scale,
             value,
             default,
             format,
@@ -64,44 +77,98 @@ impl RenderOnce for SteppedSlider {
                     .step(1.)
                     .default_value(nearest(steps, value) as f32)
             });
-            let changed = on_change.clone();
-            let subscription = cx.subscribe(&slider, move |_, _, event: &SliderEvent, cx| {
-                match event {
-                    SliderEvent::Change(v) if !release_only => changed(steps[v.end() as usize], cx),
-                    SliderEvent::Release(v) if release_only => changed(steps[v.end() as usize], cx),
-                    _ => {}
+            let subscription = cx.subscribe(&slider, move |binding, _, event: &SliderEvent, cx| {
+                let v = match event {
+                    SliderEvent::Change(v) if !release_only => Some(v),
+                    SliderEvent::Release(v) if release_only => Some(v),
+                    _ => None,
+                };
+                if let Some(v) = v {
+                    (binding.on_change)(steps[index(v.end(), steps)], cx);
                 }
                 cx.notify();
             });
             Binding {
                 slider,
+                last_value: value,
+                on_change: on_change.clone(),
                 _subscription: subscription,
             }
         });
-        let slider = binding.read(cx).slider.clone();
-        let idx = slider.read(cx).value().end() as usize;
+        // Chỉ đồng bộ prop mới. Trong lúc kéo, giá trị chờ Release khác prop là hợp lệ.
+        let slider = binding.update(cx, |binding, cx| {
+            binding.on_change = on_change.clone();
+            if binding.last_value != value {
+                binding.last_value = value;
+                let target = nearest(steps, value);
+                if index(binding.slider.read(cx).value().end(), steps) != target {
+                    binding
+                        .slider
+                        .update(cx, |s, cx| s.set_value(target as f32, window, cx));
+                }
+            }
+            binding.slider.clone()
+        });
+        let idx = index(slider.read(cx).value().end(), steps);
         let reset = nearest(steps, default);
         let can_reset = !disabled && idx != reset;
+        let track = track::Track {
+            scale,
+            last: steps.len() - 1,
+            default: reset,
+            selected: idx,
+        };
         div()
             .id(id)
             .w_full()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .child(div().w(px(78.)).child(label))
+            .h(px(44.))
+            .px(px(12.))
+            .gap(px(8.))
+            .child(div().w(px(74.)).flex_shrink_0().child(label))
             .child(
-                div().flex_1().min_w_0().child(
-                    Slider::new(&slider)
-                        .disabled(disabled)
-                        .accessibility_label(label)
-                        .bg(pal.accent),
+                div().flex_1().min_w_0().px(px(10.)).child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        // Giữ hitbox, kéo, bàn phím và trợ năng của Slider gốc.
+                        .child(
+                            Slider::new(&slider)
+                                .disabled(disabled)
+                                .accessibility_label(label)
+                                .opacity(0.),
+                        )
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| track.paint(bounds, pal, window),
+                            )
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .size_full(),
+                        ),
                 ),
             )
             .child(
                 div()
-                    .w(px(52.))
-                    .text_right()
-                    .text_color(pal.text2)
+                    .w(px(56.))
+                    .h(px(24.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.))
+                    .bg(pal.surface)
+                    .border_1()
+                    .border_color(pal.border)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
+                    .text_color(pal.accent_fg)
                     .child(format(steps[idx], lang)),
             )
             .child(
@@ -112,20 +179,17 @@ impl RenderOnce for SteppedSlider {
                     .items_center()
                     .justify_center()
                     .rounded(px(7.))
+                    .opacity(if can_reset { 1. } else { 0.26 })
                     .aria_label(t(lang, "Đặt lại", "Reset"))
                     .when(can_reset, |d| {
                         d.cursor_pointer()
-                            .hover(move |h| h.bg(pal.surface2))
+                            .hover(move |h| h.bg(pal.hover_subtle))
                             .on_click(move |_, window, cx| {
                                 slider.update(cx, |s, cx| s.set_value(reset as f32, window, cx));
                                 on_change(steps[reset], cx);
                             })
                     })
-                    .child(icon(
-                        IconKind::Refresh,
-                        14.,
-                        if can_reset { pal.accent_fg } else { pal.faint },
-                    )),
+                    .child(icon(IconKind::Refresh, 14., pal.text2)),
             )
             .into_any_element()
     }
@@ -133,7 +197,15 @@ impl RenderOnce for SteppedSlider {
 
 #[cfg(test)]
 mod tests {
-    use super::nearest;
+    use super::{index, nearest};
+    #[test]
+    fn clamps_rounded_slider_positions() {
+        let steps = [0, 4, 8, 16];
+        assert_eq!(index(-0.9, &steps), 0);
+        assert_eq!(index(1.999, &steps), 2);
+        assert_eq!(index(4.2, &steps), 3);
+    }
+
     #[test]
     fn steps_cover_uneven_ranges_and_defaults() {
         let steps = [0, 4, 8, 16];
