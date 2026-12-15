@@ -3445,56 +3445,286 @@ impl SettingsModalView {
 
             let lock = &self.store.read(cx).app_lock;
             let timer = lock.timer;
+            let enabled = lock.enabled;
+            let busy = lock.busy;
             let pin_store = self.store.clone();
+            let pin_header_store = self.store.clone();
             let timer_store = self.store.clone();
-            let desc = if lock.enabled {
-                t(lang, "Nhấn Ctrl+L để khoá ngay", "Press Ctrl+L to lock now")
+            let status_pill = div()
+                .px(px(7.0))
+                .py(px(2.5))
+                .rounded_full()
+                .bg(if enabled {
+                    hexa(0x22c55e, if pal.is_dark { 0.16 } else { 0.12 })
+                } else {
+                    pal.surface3
+                })
+                .border_1()
+                .border_color(if enabled {
+                    hexa(0x22c55e, 0.35)
+                } else {
+                    pal.border
+                })
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if enabled { pal.green } else { pal.muted })
+                .child(if enabled {
+                    t(lang, "Đang bật", "On")
+                } else {
+                    t(lang, "Đang tắt", "Off")
+                });
+            let desc = if enabled {
+                t(
+                    lang,
+                    "Ứng dụng khoá bằng mã PIN 6 số khi mở lại hoặc sau thời gian nhàn rỗi.",
+                    "Locks with a 6-digit PIN on reopen or after inactivity.",
+                )
             } else {
-                t(lang, "Nhấn Ctrl+L để tạo PIN 6 số", "Press Ctrl+L to create a 6-digit PIN")
+                t(
+                    lang,
+                    "Bảo vệ Zalux bằng mã PIN 6 số, lưu cục bộ trên thiết bị này.",
+                    "Protect Zalux with a 6-digit PIN stored locally on this device.",
+                )
             };
-            let mut group = div()
+            let icon_badge = |kind: IconKind, size: f32| {
+                div()
+                    .size(px(size))
+                    .rounded(px(size * 0.28))
+                    .bg(pal.accent_soft)
+                    .border_1()
+                    .border_color(pal.accent_border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon(kind, size * 0.5, pal.accent_fg))
+            };
+            let mut card = div()
                 .w_full()
-                .rounded(px(12.0))
+                .rounded(px(14.0))
                 .bg(pal.surface)
                 .border_1()
                 .border_color(pal.border)
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(grouped_toggle_row(
-                    "app-pin", IconKind::Lock, t(lang, "Khoá ứng dụng", "App lock"),
-                    desc, lock.enabled, lock.busy, false, pal,
-                    move |_, _, cx| super::app_lock::configure(&pin_store, cx),
-                ));
-            if lock.enabled {
-                group = group.child(grouped_toggle_row(
-                    "app-auto-lock", IconKind::Clock, t(lang, "Tự khoá", "Auto-lock"),
-                    t(lang, "Khoá khi không thao tác trong Zalux", "Lock after inactivity in Zalux"),
-                    timer.enabled, lock.busy, true, pal,
-                    move |enabled, _, cx| {
-                        super::app_lock::set_timer(&timer_store, IdleTimer { enabled, ..timer }, cx);
-                    },
-                ));
+                .child(
+                    div()
+                        .id("app-pin-header")
+                        .w_full()
+                        .px(px(14.0))
+                        .py(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(11.0))
+                        .when(!busy, |d| {
+                            d.cursor_pointer().on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::app_lock::configure(&pin_header_store, cx);
+                            })
+                        })
+                        .child(icon_badge(IconKind::Lock, 34.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.text)
+                                                .child(t(lang, "Khoá ứng dụng", "App lock")),
+                                        )
+                                        .child(status_pill),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(pal.muted)
+                                        .whitespace_normal()
+                                        .child(desc),
+                                ),
+                        )
+                        .child(studio_switch(
+                            ElementId::Name(SharedString::from("app-pin-sw")),
+                            enabled,
+                            busy,
+                            pal,
+                            move |_, _, cx| super::app_lock::configure(&pin_store, cx),
+                        )),
+                );
+            if enabled {
+                let timer_row_store = self.store.clone();
+                card = card.child(
+                    div()
+                        .id("app-auto-lock-row")
+                        .w_full()
+                        .px(px(14.0))
+                        .py(px(10.0))
+                        .border_t_1()
+                        .border_color(pal.line_soft)
+                        .flex()
+                        .items_center()
+                        .gap(px(11.0))
+                        .when(!busy, |d| {
+                            d.cursor_pointer().on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::app_lock::set_timer(
+                                    &timer_row_store,
+                                    IdleTimer {
+                                        enabled: !timer.enabled,
+                                        ..timer
+                                    },
+                                    cx,
+                                );
+                            })
+                        })
+                        .child(icon_badge(IconKind::Clock, 30.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text)
+                                        .child(t(lang, "Tự khoá", "Auto-lock")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(pal.muted)
+                                        .child(t(
+                                            lang,
+                                            "Khoá khi không thao tác trong Zalux",
+                                            "Lock after inactivity in Zalux",
+                                        )),
+                                ),
+                        )
+                        .child(studio_switch(
+                            ElementId::Name(SharedString::from("app-auto-lock-sw")),
+                            timer.enabled,
+                            busy,
+                            pal,
+                            move |enabled, _, cx| {
+                                super::app_lock::set_timer(
+                                    &timer_store,
+                                    IdleTimer { enabled, ..timer },
+                                    cx,
+                                );
+                            },
+                        )),
+                );
                 if timer.enabled {
-                    let options = INTERVALS.into_iter().map(|minutes| {
+                    let mut seg_wrap = div()
+                        .w(px(232.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .p(px(3.0))
+                        .rounded(px(9.0))
+                        .bg(if pal.is_dark {
+                            hexa(0x080c14, 0.55)
+                        } else {
+                            pal.surface2
+                        })
+                        .border_1()
+                        .border_color(pal.border);
+                    for minutes in INTERVALS {
                         let store = self.store.clone();
-                        seg_btn(
+                        seg_wrap = seg_wrap.child(seg_btn(
                             ("pin-idle", minutes as usize),
                             None,
                             minutes.to_string(),
                             timer.minutes == minutes,
                             pal,
                             move |_, cx| {
-                                super::app_lock::set_timer(&store, IdleTimer { minutes, ..timer }, cx);
+                                super::app_lock::set_timer(
+                                    &store,
+                                    IdleTimer { minutes, ..timer },
+                                    cx,
+                                );
                             },
-                        )
-                    }).collect();
-                    group = group.child(grouped_seg_row(
-                        IconKind::Clock, t(lang, "Tự khoá sau (phút)", "Auto-lock after (minutes)"),
-                        true, pal, options,
-                    ));
+                        ));
+                    }
+                    card = card.child(
+                        div()
+                            .w_full()
+                            .pl(px(55.0))
+                            .pr(px(14.0))
+                            .py(px(8.0))
+                            .border_t_1()
+                            .border_color(pal.line_soft)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(pal.muted)
+                                    .child(t(
+                                        lang,
+                                        "Tự khoá sau (phút)",
+                                        "Auto-lock after (minutes)",
+                                    )),
+                            )
+                            .child(seg_wrap),
+                    );
                 }
             }
-            group
+            let hint = if enabled {
+                t(
+                    lang,
+                    "Nhấn Ctrl+L để khoá ngay · PIN chỉ lưu trên thiết bị này",
+                    "Press Ctrl+L to lock now · PIN stays on this device",
+                )
+            } else {
+                t(
+                    lang,
+                    "Nhấn Ctrl+L để tạo PIN 6 số nhanh",
+                    "Press Ctrl+L to set up a 6-digit PIN quickly",
+                )
+            };
+            card = card.child(
+                div()
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .bg(if pal.is_dark {
+                        hexa(0xffffff, 0.025)
+                    } else {
+                        pal.surface2
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0))
+                    .child(icon(IconKind::Shield, 12.0, pal.muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(11.0))
+                            .text_color(pal.muted)
+                            .child(hint),
+                    ),
+            );
+            card.into_any_element()
         };
 
         div()
