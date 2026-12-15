@@ -3,38 +3,14 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::Arc;
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use gpui::RenderImage;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
-use serde::{Deserialize, Serialize};
+pub use crate::api::WallpaperEffects as Effects;
 
 use crate::app::media_cache;
 
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
+use crate::api::WALLPAPER_MAX_BYTES as MAX_BYTES;
 const EDGE: u32 = 1600;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Effects {
-    pub opacity: u8,
-    pub brightness: i8,
-    pub blur: u8,
-}
-
-impl Default for Effects {
-    fn default() -> Self {
-        Self {
-            opacity: 60,
-            brightness: 0,
-            blur: 0,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    effects: Effects,
-    jpeg: String,
-}
 
 struct Photo {
     jpeg: Arc<[u8]>,
@@ -110,7 +86,7 @@ impl Picture {
         Self::render(normalize(&bytes)?.into(), Effects::default())
     }
 
-    fn render(jpeg: Arc<[u8]>, effects: Effects) -> Option<Self> {
+    pub(super) fn render(jpeg: Arc<[u8]>, effects: Effects) -> Option<Self> {
         if effects.opacity > 100 || effects.brightness.unsigned_abs() > 50 || effects.blur > 16 {
             return None;
         }
@@ -145,19 +121,8 @@ impl Picture {
         }
     }
 
-    pub fn encode(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&Saved {
-            effects: self.effects,
-            jpeg: STANDARD.encode(&self.photo.jpeg),
-        })
-    }
-
-    pub fn decode(value: &str) -> Option<Self> {
-        if value.len() > MAX_BYTES as usize {
-            return None;
-        }
-        let saved: Saved = serde_json::from_str(value).ok()?;
-        Self::render(STANDARD.decode(saved.jpeg).ok()?.into(), saved.effects)
+    pub fn source(&self) -> (&[u8], Effects) {
+        (&self.photo.jpeg, self.effects)
     }
 }
 
@@ -185,7 +150,8 @@ mod tests {
         };
         let blurred = original.adjust(effects).unwrap();
         assert_ne!(original.image().as_bytes(0), blurred.image().as_bytes(0));
-        let loaded = Picture::decode(&blurred.encode().unwrap()).unwrap();
+        let (source, effects) = blurred.source();
+        let loaded = Picture::render(source.into(), effects).unwrap();
         assert_eq!(loaded.effects, effects);
         assert_eq!(loaded.image().as_bytes(0), blurred.image().as_bytes(0));
         let restored = loaded.adjust(Effects::default()).unwrap();
@@ -224,7 +190,7 @@ mod tests {
     fn bounds_input_and_persisted_data() {
         assert!(normalize(b"bad image").is_none());
         assert!(normalize(&vec![0; MAX_BYTES as usize + 1]).is_none());
-        assert!(Picture::decode("{}").is_none());
+        assert!(Picture::render(b"invalid".as_slice().into(), Effects::default()).is_none());
         let mut png = Cursor::new(Vec::new());
         DynamicImage::new_rgba8(3200, 32)
             .write_to(&mut png, ImageFormat::Png)

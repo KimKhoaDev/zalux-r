@@ -424,7 +424,7 @@ fn studio_switch(
     track.into_any_element()
 }
 
-pub(super) fn seg_btn(
+fn seg_btn(
     id: impl Into<ElementId>,
     opt_icon: Option<IconKind>,
     label: impl IntoElement,
@@ -2265,20 +2265,6 @@ impl SettingsModalView {
                     ),
                 ],
             ))
-            .child(grouped_seg_row(
-                IconKind::Image,
-                t(lang, "Hình nền chung", "Default chat wallpaper"),
-                true,
-                pal,
-                vec![seg_btn(
-                    "set-wallpaper",
-                    None,
-                    t(lang, "Tùy chỉnh", "Customize"),
-                    false,
-                    pal,
-                    move |_, cx| crate::app::wallpaper::open(&st_wallpaper, None, cx),
-                )],
-            ))
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({
                 let font_choices: [(&'static str, &'static str); 3] = [
@@ -3219,10 +3205,34 @@ impl SettingsModalView {
             .flex()
             .flex_col()
             .gap(px(4.5))
-            .child(section_title(
-                t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                pal,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title(
+                        t(lang, "Giao diện & hiển thị", "Appearance & display"),
+                        pal,
+                    ))
+                    .child(
+                        div()
+                            .id("set-wallpaper")
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .px(px(2.0))
+                            .cursor_pointer()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .hover(|s| s.underline())
+                            .child(icon(IconKind::Image, 13.0, pal.accent_fg))
+                            .child(t(lang, "Hình nền", "Wallpaper"))
+                            .on_click(move |_, _, cx| {
+                                crate::app::wallpaper::open(&st_wallpaper, None, cx);
+                            }),
+                    ),
+            )
             .child(appearance_group)
             .child(
                 div()

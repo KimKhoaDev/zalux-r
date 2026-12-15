@@ -2911,7 +2911,11 @@ impl Render for ComposerView {
             .flex()
             .flex_col()
             .rounded(px(16.0))
-            .bg(pal.composer_bg)
+            .bg(if super::wallpaper::visible(self.store.read(cx)) {
+                gpui::Hsla { a: 1.0, ..pal.composer_bg }
+            } else {
+                pal.composer_bg
+            })
             .border_1()
             .border_color(if is_focused {
                 if pal.is_dark {

@@ -54,7 +54,13 @@ pub fn wallpaper_db_gen() -> u64 {
     core().db.current_db_gen()
 }
 
-pub fn load_wallpaper(uid: &str, db_gen: u64, tid: Option<&str>) -> Result<Option<String>, String> {
+pub use zalo_app::db::wallpaper::{Effects as WallpaperEffects, MAX_BYTES as WALLPAPER_MAX_BYTES};
+
+pub fn load_wallpaper(
+    uid: &str,
+    db_gen: u64,
+    tid: Option<&str>,
+) -> Result<Option<(Vec<u8>, WallpaperEffects)>, String> {
     core().db.wallpaper(uid, db_gen, tid)
 }
 
@@ -62,7 +68,7 @@ pub fn save_wallpaper(
     uid: &str,
     db_gen: u64,
     tid: Option<&str>,
-    value: Option<&str>,
+    value: Option<(&[u8], WallpaperEffects)>,
 ) -> Result<(), String> {
     core().db.set_wallpaper(uid, db_gen, tid, value)
 }

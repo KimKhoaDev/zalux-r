@@ -19,6 +19,7 @@ struct Slot {
 #[derive(Default)]
 pub struct Wallpapers {
     uid: String,
+    session_gen: u64,
     db_gen: u64,
     active: Option<String>,
     thread_seq: u64,
@@ -85,8 +86,13 @@ impl Wallpapers {
 /// Chỉ truy vấn lại khi đổi tài khoản hoặc hội thoại, không đọc SQLite lúc vẽ tin.
 pub fn sync(store: &Entity<AppStore>, cx: &mut App) {
     let s = store.read(cx);
+    if !s.logged_in || s.my_uid.is_empty() {
+        return;
+    }
     let db_gen = api::wallpaper_db_gen();
-    let account_changed = s.wallpaper.uid != s.my_uid || s.wallpaper.db_gen != db_gen;
+    let account_changed = s.wallpaper.uid != s.my_uid
+        || s.wallpaper.session_gen != s.session_gen
+        || s.wallpaper.db_gen != db_gen;
     if !account_changed && s.wallpaper.active == s.active {
         return;
     }
@@ -95,6 +101,7 @@ pub fn sync(store: &Entity<AppStore>, cx: &mut App) {
         if account_changed {
             *w = Wallpapers {
                 uid: s.my_uid.clone(),
+                session_gen: s.session_gen,
                 db_gen,
                 ..Default::default()
             };
@@ -126,6 +133,7 @@ fn load(store: Entity<AppStore>, tid: Option<String>, cx: &mut App) {
         s.logged_in
             && s.session_gen == session
             && s.wallpaper.db_gen == db_gen
+            && api::wallpaper_db_gen() == db_gen
             && s.wallpaper.uid == s.my_uid
             && (!per_chat || (s.wallpaper.thread_seq == seq && s.active == s.wallpaper.active))
     };
@@ -143,7 +151,7 @@ fn load(store: Entity<AppStore>, tid: Option<String>, cx: &mut App) {
             .spawn_blocking(move || {
                 api::load_wallpaper(&uid, db_gen, tid.as_deref())
                     .map_err(|_| ())?
-                    .map(|v| Picture::decode(&v).ok_or(()))
+                    .map(|(jpeg, effects)| Picture::render(jpeg.into(), effects).ok_or(()))
                     .transpose()
             })
             .await
@@ -266,13 +274,8 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                 Change::Pick => Picture::import(&path.ok_or(())?).map(Some).ok_or(()),
                 Change::Adjust(effects) => draft.ok_or(())?.adjust(effects).map(Some).ok_or(()),
                 Change::Save => {
-                    let value = draft
-                        .as_ref()
-                        .map(Picture::encode)
-                        .transpose()
-                        .map_err(|_| ())?;
-                    api::save_wallpaper(&uid, db_gen, tid.as_deref(), value.as_deref())
-                        .map_err(|_| ())?;
+                    let value = draft.as_ref().map(Picture::source);
+                    api::save_wallpaper(&uid, db_gen, tid.as_deref(), value).map_err(|_| ())?;
                     Ok(draft)
                 }
                 Change::Reset => unreachable!(),
@@ -287,6 +290,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             if !s.logged_in
                 || s.session_gen != session
                 || w.db_gen != db_gen
+                || api::wallpaper_db_gen() != db_gen
                 || w.uid != s.my_uid
                 || w.edit_seq != seq
             {

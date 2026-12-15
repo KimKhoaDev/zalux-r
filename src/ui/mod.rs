@@ -30,6 +30,7 @@ pub mod sidebar_edge;
 pub mod contact_manager;
 pub mod storage_modal;
 pub mod theme;
+pub mod stepped_slider;
 pub mod wallpaper;
 
 use std::time::Duration;
@@ -152,8 +153,10 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
 
+        crate::app::wallpaper::sync(&store, cx);
         let mut subs = Vec::new();
         subs.push(cx.observe_in(&store, window, |this, _, window, cx| {
+            crate::app::wallpaper::sync(&this.store, cx);
             let unread = this.store.read(cx).unread_total();
             if unread != this.last_title_unread {
                 this.last_title_unread = unread;
@@ -1403,7 +1406,6 @@ impl Render for RootShell {
         self.last_show_info = show_info_overlay;
 
         let info_anim_key = info_drawer_gen.wrapping_add(self.local_info_anim_gen);
-        crate::app::wallpaper::sync(&self.store, cx);
         let composer_el = self.composer.clone().into_any_element();
         let picker_el = if sticker_open {
             Some(self.picker.clone().into_any_element())

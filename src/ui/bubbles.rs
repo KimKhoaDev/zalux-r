@@ -1513,6 +1513,7 @@ pub fn render_message_row(
     cx: &mut App,
 ) -> AnyElement {
     let lang = store.read(cx).lang();
+    let wallpaper = super::wallpaper::visible(store.read(cx));
     match row {
         Row::Day { ts } => {
             let label = fmt_day_sep(*ts, lang);
@@ -1537,6 +1538,7 @@ pub fn render_message_row(
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(pal.muted)
+                        .when(wallpaper, |d| d.bg(pal.surface).text_color(pal.text2))
                         .child(label),
                 )
                 .into_any_element()
@@ -1553,6 +1555,9 @@ pub fn render_message_row(
                     div()
                         .text_size(px(11.0))
                         .text_color(pal.faint)
+                        .when(wallpaper, |d| {
+                            d.px(px(8.0)).rounded_full().bg(pal.surface).text_color(pal.text2)
+                        })
                         .child(label),
                 )
                 .into_any_element()
@@ -2191,6 +2196,10 @@ pub fn render_message_row(
                     .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(sender_color)
+                    .when(wallpaper, |d| {
+                        d.px(px(6.0)).rounded_full().bg(pal.surface)
+                            .when(!(sign_admin_msg && is_admin), |d| d.text_color(pal.text2))
+                    })
                     .child(sname);
                 if person_opt.is_some() {
                     let hov_col = pal.accent_fg;
@@ -3134,7 +3143,7 @@ fn render_recalled_bubble(
         .gap(px(6.0))
         .text_size(px((font_px - 1.0).max(12.0)))
         .italic()
-        .text_color(pal.muted)
+        .text_color(if super::wallpaper::visible(store.read(cx)) { pal.text2 } else { pal.muted })
         .child(icon(IconKind::Refresh, 12.5, pal.faint))
         .child(t(lang, "Tin nhắn đã được thu hồi", "Message recalled"));
 
@@ -6390,7 +6399,10 @@ fn render_system_note(
         .items_center()
         .justify_center()
         .text_size(px(12.0))
-        .text_color(pal.muted);
+        .text_color(pal.muted)
+        .when(super::wallpaper::visible(store.read(cx)), |d| {
+            d.bg(pal.surface).text_color(pal.text2)
+        });
 
     if !pill_avatars.is_empty() {
         let mut av_strip = div().flex().items_center().mr(px(6.0));

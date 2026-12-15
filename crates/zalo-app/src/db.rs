@@ -1,5 +1,7 @@
 //! Kho lưu trữ SQLCipher cục bộ: lược đồ bảng, chỉ mục FTS5 tiếng Việt và truy vấn tin nhắn.
 
+pub mod wallpaper;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -5025,48 +5027,6 @@ fn merge_call_content(old: &str, new: &str) -> String {
         }
     }
 
-    fn wallpaper_key(&self, uid: &str, db_gen: u64, tid: Option<&str>) -> Result<String, String> {
-        if self.current_db_gen() != db_gen || !self.matches_owner(uid) {
-            return Err("Tài khoản đã thay đổi".into());
-        }
-        Ok(match tid {
-            Some(tid) => format!("chat_wallpaper:thread:{tid}"),
-            None => "chat_wallpaper:default".into(),
-        })
-    }
-
-    pub fn wallpaper(&self, uid: &str, db_gen: u64, tid: Option<&str>) -> Result<Option<String>, String> {
-        use rusqlite::OptionalExtension;
-        self.with_bg_read(|conn| {
-            let key = self.wallpaper_key(uid, db_gen, tid)?;
-            conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-                .optional()
-                .map_err(|e| e.to_string())
-        })?
-    }
-
-    /// Giữ khoá từ lúc kiểm tra chủ DB đến khi ghi để không lưu nhầm khi đổi tài khoản.
-    pub fn set_wallpaper(
-        &self,
-        uid: &str,
-        db_gen: u64,
-        tid: Option<&str>,
-        value: Option<&str>,
-    ) -> Result<(), String> {
-        let conn = self.lock()?;
-        let key = self.wallpaper_key(uid, db_gen, tid)?;
-        match value {
-            Some(value) => conn.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                rusqlite::params![key, value],
-            ),
-            None => conn.execute("DELETE FROM settings WHERE key = ?1", [key]),
-        }
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-    }
-
     /// Danh sách id nhóm đã biết — id nhóm Zalo cũng có thể toàn chữ số nên
     /// không thể đoán bằng hình dạng id (xem `AppCore::is_group`).
     pub fn group_ids(&self) -> std::collections::HashSet<String> {
@@ -6751,6 +6711,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
         let _ = conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('delete-all')", []);
         conn.execute("DELETE FROM settings", [])
             .map_err(|e| e.to_string())?;
+        let wallpaper_result = self.wipe_wallpapers();
         let _ = conn.execute("DELETE FROM conversations", []);
         let _ = conn.execute("DELETE FROM conv_msg_status", []);
         let _ = conn.execute("DELETE FROM user_names", []);
@@ -6767,7 +6728,7 @@ fn merge_call_content(old: &str, new: &str) -> String {
         if let Ok(mut tg) = self.trashed_or_hidden_ids.lock() {
             tg.clear();
         }
-        Ok(())
+        wallpaper_result
     }
 
     /// Gộp đơn điệu watermark `seen_msg_id` / `deliver_msg_id` của 1 người nhận trong hội thoại.
@@ -11133,21 +11094,53 @@ mod tests {
         let db = Db::open_for_account(&dir.0, "1001").unwrap();
         let g = db.current_db_gen();
         let thread = Some("default");
-        db.set_wallpaper("1001", g, None, Some("shared")).unwrap();
-        db.set_wallpaper("1001", g, thread, Some("chat")).unwrap();
-        assert_eq!(db.wallpaper("1001", g, thread).unwrap().as_deref(), Some("chat"));
+        let shared = Some((b"shared".as_slice(), wallpaper::Effects::default()));
+        let other = Some((b"chat".as_slice(), wallpaper::Effects::default()));
+        let root = dir.0.join("accounts/1001/wallpapers");
+        db.set_wallpaper("1001", g, None, shared).unwrap();
+        db.set_wallpaper("1001", g, thread, shared).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        let meta = db.setting("chat_wallpaper:default").unwrap();
+        assert!(meta.len() < 200 && !meta.contains("jpeg"));
+        db.set_wallpaper("1001", g, thread, other).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        assert_eq!(db.wallpaper("1001", g, thread).unwrap().unwrap().0, b"chat");
         assert_eq!(db.wallpaper("1001", g, Some("other")).unwrap(), None);
         db.set_wallpaper("1001", g, thread, None).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
         assert_eq!(db.wallpaper("1001", g, thread).unwrap(), None);
-        assert_eq!(db.wallpaper("1001", g, None).unwrap().as_deref(), Some("shared"));
+        assert_eq!(db.wallpaper("1001", g, None).unwrap().unwrap().0, b"shared");
         db.switch_account(&dir.0, "2002").unwrap();
         let next = db.current_db_gen();
         assert!(db.wallpaper("1001", next, None).is_err());
-        assert!(db.set_wallpaper("2002", g, thread, Some("late")).is_err());
+        assert!(db.set_wallpaper("2002", g, thread, other).is_err());
         assert_eq!(db.wallpaper("2002", next, None).unwrap(), None);
-        db.set_wallpaper("2002", next, thread, Some("other")).unwrap();
+        db.set_wallpaper("2002", next, thread, other).unwrap();
         db.wipe_all().unwrap();
         assert_eq!(db.wallpaper("2002", next, thread).unwrap(), None);
+        assert!(!dir.0.join("accounts/2002/wallpapers").exists());
+        assert!(root.is_dir());
+        db.switch_account(&dir.0, "1001").unwrap();
+        assert_eq!(db.wallpaper("1001", db.current_db_gen(), None).unwrap().unwrap().0, b"shared");
+    }
+
+    #[test]
+    fn wallpaper_migrates_legacy_and_keeps_previous_file_on_failed_save() {
+        let dir = TempDir::new("wallpaper-legacy");
+        let db = Db::open_for_account(&dir.0, "123").unwrap();
+        let g = db.current_db_gen();
+        let key = "chat_wallpaper:default";
+        db.set_setting(key, r#"{"jpeg":"YWJj","effects":{"opacity":60,"brightness":0,"blur":4}}"#);
+        let (bytes, effects) = db.wallpaper("123", g, None).unwrap().unwrap();
+        assert_eq!(bytes, b"abc");
+        assert_eq!(effects.blur, 4);
+        assert!(!db.setting(key).unwrap().contains("jpeg"));
+        db.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_wall BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT,'error'); END"
+        ).unwrap();
+        assert!(db.set_wallpaper("123", g, None, Some((b"other", effects))).is_err());
+        assert_eq!(db.wallpaper("123", g, None).unwrap().unwrap().0, b"abc");
+        assert_eq!(std::fs::read_dir(dir.0.join("accounts/123/wallpapers")).unwrap().count(), 1);
     }
 
     #[test]
