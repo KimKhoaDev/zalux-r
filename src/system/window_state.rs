@@ -94,6 +94,8 @@ pub fn default_quick_replies() -> Vec<String> {
 pub struct ShellSettings {
     /// Giao diện: `"dark"` | `"light"` | `"system"`.
     pub theme: String,
+    /// Nền đen tuyệt đối khi giao diện hiện tại là tối.
+    pub oled_dark: bool,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
     /// Cỡ chữ tin nhắn: `"sm"` | `"md"` | `"lg"`.
@@ -197,6 +199,7 @@ impl Default for ShellSettings {
     fn default() -> Self {
         Self {
             theme: "dark".into(),
+            oled_dark: false,
             lang: "vi".into(),
             font_size: "md".into(),
             font_family: "system".into(),
@@ -255,7 +258,8 @@ impl ShellSettings {
         };
         for (k, v) in obj {
             match k.as_str() {
-                "send_on_enter"
+                "oled_dark"
+                | "send_on_enter"
                 | "notifications"
                 | "notify_hide_preview"
                 | "notify_when_focused"
@@ -275,6 +279,7 @@ impl ShellSettings {
                 | "sidebar_bubble_timer_bar" => {
                     let Some(b) = v.as_bool() else { continue };
                     match k.as_str() {
+                        "oled_dark" => out.oled_dark = b,
                         "send_on_enter" => out.send_on_enter = b,
                         "notifications" => out.notifications = b,
                         "notify_hide_preview" => out.notify_hide_preview = b,
@@ -1073,6 +1078,7 @@ mod tests {
     fn shell_settings_serde_json_roundtrip_keeps_keys() {
         let s = ShellSettings {
             theme: "light".into(),
+            oled_dark: false,
             lang: "en".into(),
             font_size: "lg".into(),
             font_family: "inter".into(),
@@ -1121,7 +1127,8 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 37);
+        assert_eq!(obj.len(), 38);
+        assert_eq!(v["oled_dark"], false);
         assert_eq!(v["sidebar_bubble_timer_bar"], false);
         assert_eq!(v["primary_color"], "#eab308");
         assert_eq!(v["sidebar_reveal_mode"], "hover");
@@ -1156,6 +1163,18 @@ mod tests {
         assert_eq!(v["quick_reply_enabled"], true);
         let back: ShellSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn oled_dark_preserves_theme_and_survives_settings_reload() {
+        let old: ShellSettings = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
+        assert!(!old.oled_dark);
+        let on = old.merged_with_patch(&serde_json::json!({"oled_dark": true}));
+        let saved = serde_json::to_string(&on).unwrap();
+        let loaded: ShellSettings = serde_json::from_str(&saved).unwrap();
+        assert!(loaded.oled_dark);
+        assert_eq!(loaded.theme, "system");
+        assert_eq!(loaded.merged_with_patch(&serde_json::json!({"oled_dark":"yes"})), on);
     }
 
     #[test]

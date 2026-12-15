@@ -84,6 +84,7 @@ fn apply_shell_patch(
 ) {
     let next = SystemManager::update_shell_settings(patch);
     let theme_now = next.theme.clone();
+    crate::ui::theme::set_oled_dark(next.oled_dark);
     crate::ui::theme::set_ui_font_pref(&next.font_family);
     crate::ui::theme::set_primary_color(&next.primary_color);
     store.update(cx, |s, cx| {
@@ -504,11 +505,7 @@ fn grouped_seg_row(
     pal: Palette,
     options: Vec<AnyElement>,
 ) -> AnyElement {
-    let pill_bg = if pal.is_dark {
-        hexa(0x080c14, 0.55)
-    } else {
-        pal.surface2
-    };
+    let pill_bg = pal.control_track;
     let mut seg_wrap = div()
         .w(px(282.0))
         .flex_shrink_0()
@@ -1254,11 +1251,7 @@ impl SettingsModalView {
         let cur_drop_col = cfg.sidebar_droplet_color.as_str();
         let cur_ttl = cfg.sidebar_bubble_ttl_ms;
 
-        let pill_bg = if pal.is_dark {
-            hexa(0x080c14, 0.55)
-        } else {
-            pal.surface2
-        };
+        let pill_bg = pal.control_track;
 
         let st_m_click = self.store.clone();
         let st_m_hover = self.store.clone();
@@ -2144,6 +2137,7 @@ impl SettingsModalView {
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
+        let st_oled = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
         let st_ff_sys = self.store.clone();
@@ -2264,6 +2258,25 @@ impl SettingsModalView {
                     ),
                 ],
             ))
+            .when(pal.is_dark, |group| {
+                group.child(grouped_toggle_row(
+                    "set-oled-dark",
+                    IconKind::Moon,
+                    t(lang, "Đen thuần OLED", "OLED black"),
+                    t(
+                        lang,
+                        "Dùng nền đen tuyệt đối khi giao diện tối",
+                        "Use a pure black background in dark mode",
+                    ),
+                    cfg.oled_dark,
+                    false,
+                    true,
+                    pal,
+                    move |enabled, window, cx| {
+                        apply_shell_patch(&st_oled, json!({ "oled_dark": enabled }), Some(window), cx);
+                    },
+                ))
+            })
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({
                 let font_choices: [(&'static str, &'static str); 3] = [
@@ -2305,11 +2318,7 @@ impl SettingsModalView {
                             .h(px(30.0))
                             .px(px(10.0))
                             .rounded(px(8.0))
-                            .bg(if pal.is_dark {
-                                hexa(0x080c14, 0.55)
-                            } else {
-                                pal.surface2
-                            })
+                            .bg(pal.control_track)
                             .border_1()
                             .border_color(if dd_open { pal.accent } else { pal.border })
                             .flex()
@@ -2969,11 +2978,7 @@ impl SettingsModalView {
                 let st_sb_click = self.store.clone();
                 let st_sb_hover = self.store.clone();
                 let view_open_cfg = cx.entity().clone();
-                let pill_bg = if pal.is_dark {
-                    hexa(0x080c14, 0.55)
-                } else {
-                    pal.surface2
-                };
+                let pill_bg = pal.control_track;
                 div()
                     .w_full()
                     .border_t_1()
@@ -3621,11 +3626,7 @@ impl SettingsModalView {
                         .gap(px(3.0))
                         .p(px(3.0))
                         .rounded(px(9.0))
-                        .bg(if pal.is_dark {
-                            hexa(0x080c14, 0.55)
-                        } else {
-                            pal.surface2
-                        })
+                        .bg(pal.control_track)
                         .border_1()
                         .border_color(pal.border);
                     for minutes in INTERVALS {
@@ -5925,10 +5926,10 @@ impl Render for SettingsModalView {
             );
 
         // Sleek 5-segment horizontal pill tab bar (`.za-tabs`)
-        let tabs_track_bg = if pal.is_dark {
+        let tabs_track_bg = if pal.is_dark && !pal.is_oled {
             hexa(0x080c14, 0.72)
         } else {
-            pal.surface2
+            pal.control_track
         };
         let mut tab_bar = div()
             .mx(px(16.0))

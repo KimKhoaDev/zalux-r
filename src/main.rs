@@ -481,6 +481,7 @@ fn main() {
                 s.shell_settings.primary_color.clone(),
             )
         };
+        ui::theme::set_oled_dark(store.read(cx).shell_settings.oled_dark);
         ui::theme::set_ui_font_pref(&initial_font);
         ui::theme::set_primary_color(&initial_primary);
         ui::theme::sync_gpui_component_theme(&initial_theme, None, cx);
