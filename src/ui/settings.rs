@@ -2138,6 +2138,7 @@ impl SettingsModalView {
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
         let st_oled = self.store.clone();
+        let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
         let st_ff_sys = self.store.clone();
@@ -3209,10 +3210,39 @@ impl SettingsModalView {
             .flex()
             .flex_col()
             .gap(px(4.5))
-            .child(section_title(
-                t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                pal,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title(
+                        t(lang, "Giao diện & hiển thị", "Appearance & display"),
+                        pal,
+                    ))
+                    .child(
+                        div()
+                            .id("set-wallpaper")
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .h(px(26.0))
+                            .px(px(9.0))
+                            .rounded(px(7.5))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .cursor_pointer()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .hover(move |s| s.bg(pal.surface3).border_color(pal.border_strong))
+                            .child(icon(IconKind::Image, 13.0, pal.accent_fg))
+                            .child(t(lang, "Hình nền", "Wallpaper"))
+                            .on_click(move |_, _, cx| {
+                                crate::app::wallpaper::open(&st_wallpaper, None, cx);
+                            }),
+                    ),
+            )
             .child(appearance_group)
             .child(
                 div()
@@ -3466,14 +3496,14 @@ impl SettingsModalView {
             let desc = if enabled {
                 t(
                     lang,
-                    "Ứng dụng khoá bằng mã PIN 6 số khi mở lại hoặc sau thời gian nhàn rỗi.",
-                    "Locks with a 6-digit PIN on reopen or after inactivity.",
+                    "Ứng dụng khoá bằng mã PIN khi mở lại hoặc sau thời gian nhàn rỗi.",
+                    "Locks with a PIN on reopen or after inactivity.",
                 )
             } else {
                 t(
                     lang,
-                    "Bảo vệ Zalux bằng mã PIN 6 số, lưu cục bộ trên thiết bị này.",
-                    "Protect Zalux with a 6-digit PIN stored locally on this device.",
+                    "Bảo vệ Zalux bằng mã PIN, lưu cục bộ trên thiết bị này.",
+                    "Protect Zalux with a PIN stored locally on this device.",
                 )
             };
             let icon_badge = |kind: IconKind, size: f32| {
@@ -3681,8 +3711,8 @@ impl SettingsModalView {
             } else {
                 t(
                     lang,
-                    "Nhấn Ctrl+L để tạo PIN 6 số nhanh",
-                    "Press Ctrl+L to set up a 6-digit PIN quickly",
+                    "Nhấn Ctrl+L để tạo PIN nhanh",
+                    "Press Ctrl+L to set up a PIN quickly",
                 )
             };
             card = card.child(

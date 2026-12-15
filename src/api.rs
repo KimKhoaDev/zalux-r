@@ -50,6 +50,29 @@ pub fn current_session_gen() -> u64 {
     core().current_session_gen()
 }
 
+pub fn wallpaper_db_gen() -> u64 {
+    core().db.current_db_gen()
+}
+
+pub use zalo_app::db::wallpaper::{Effects as WallpaperEffects, MAX_BYTES as WALLPAPER_MAX_BYTES};
+
+pub fn load_wallpaper(
+    uid: &str,
+    db_gen: u64,
+    tid: Option<&str>,
+) -> Result<Option<(Vec<u8>, WallpaperEffects)>, String> {
+    core().db.wallpaper(uid, db_gen, tid)
+}
+
+pub fn save_wallpaper(
+    uid: &str,
+    db_gen: u64,
+    tid: Option<&str>,
+    value: Option<(&[u8], WallpaperEffects)>,
+) -> Result<(), String> {
+    core().db.set_wallpaper(uid, db_gen, tid, value)
+}
+
 pub fn take_events() -> Option<UnboundedReceiver<(String, Value)>> {
     shared().events.lock().ok()?.take()
 }
@@ -5077,6 +5100,11 @@ fn user_profile_from(v: &Value) -> UserProfileDetail {
 
 pub async fn user_profile(uid: &str) -> Result<UserProfileDetail, String> {
     core().user_profile(uid).await.map(|v| user_profile_from(&v))
+}
+
+/// Map uid -> alias; có thể chạm đĩa, gọi trong `spawn_bg`.
+pub fn user_aliases() -> HashMap<String, String> {
+    core().cached_aliases_for_session()
 }
 
 pub async fn friends_list() -> Result<Vec<FriendItem>, String> {
