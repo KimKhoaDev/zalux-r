@@ -2520,6 +2520,7 @@ impl ActiveCallWindowView {
 
 impl Render for ActiveCallWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::zoom::sync_rem_size(window, cx);
         // Giải phóng các GPU texture của khung hình cũ để 0MB rò rỉ VRAM.
         for old in self.stale_images.drain(..) {
             let _ = window.drop_image(old);

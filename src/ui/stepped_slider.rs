@@ -5,8 +5,9 @@ use super::icons::{icon, IconKind};
 use super::theme::{hexa, Palette};
 use crate::i18n::{t, Lang};
 use gpui::prelude::*;
+use crate::ui::zoom::{logical, px};
 use gpui::{
-    canvas, deferred, div, point, px, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId,
+    canvas, deferred, div, point, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId,
     FontFeatures, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Window,
 };
@@ -100,8 +101,8 @@ impl SliderModel {
     }
 
     fn pointer_update(&mut self, x_px: f32) -> Option<(OnChange, i16)> {
-        let width = f32::from(self.track_bounds.size.width);
-        let left = f32::from(self.track_bounds.left());
+        let width = logical(self.track_bounds.size.width);
+        let left = logical(self.track_bounds.left());
         if width <= 1.0 || self.last() == 0 {
             return None;
         }
@@ -123,6 +124,7 @@ impl SliderModel {
 pub struct SteppedSlider {
     pub id: ElementId,
     pub label: &'static str,
+    pub inline: bool,
     pub scale: Scale,
     pub steps: &'static [i16],
     pub value: i16,
@@ -165,6 +167,7 @@ impl RenderOnce for SteppedSlider {
         let Self {
             id,
             label,
+            inline,
             steps,
             scale,
             value,
@@ -226,7 +229,7 @@ impl RenderOnce for SteppedSlider {
                 m.pos,
                 m.plump,
                 m.dragging,
-                f32::from(m.track_bounds.size.width),
+                logical(m.track_bounds.size.width),
                 needs_frame,
             )
         });
@@ -306,10 +309,9 @@ impl RenderOnce for SteppedSlider {
             .w_full()
             .flex()
             .items_center()
-            .h(px(46.0))
-            .px(px(12.0))
+            .h(px(if inline { 33.0 } else { 46.0 }))
             .gap(px(10.0))
-            .child(
+            .when(!inline, |row| row.px(px(12.0)).child(
                 div()
                     .w(px(74.0))
                     .flex_shrink_0()
@@ -317,10 +319,11 @@ impl RenderOnce for SteppedSlider {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if disabled { pal.muted } else { pal.text })
                     .child(label),
-            )
+            ))
             .child(
                 div()
                     .relative()
+                    .when(inline, |track| track.ml(px(-7.0)))
                     .flex_1()
                     .min_w_0()
                     .h(px(36.0))
@@ -356,7 +359,7 @@ impl RenderOnce for SteppedSlider {
                                                 (true, m.lock_to(m.default_idx, true))
                                             } else {
                                                 m.dragging = true;
-                                                (true, m.pointer_update(f32::from(ev.position.x)))
+                                                (true, m.pointer_update(logical(ev.position.x)))
                                             }
                                         });
                                         if let Some((cb, val)) = emit {
@@ -380,7 +383,7 @@ impl RenderOnce for SteppedSlider {
                                             if !m.dragging || m.disabled {
                                                 return (false, None);
                                             }
-                                            (true, m.pointer_update(f32::from(ev.position.x)))
+                                            (true, m.pointer_update(logical(ev.position.x)))
                                         });
                                         if let Some((cb, val)) = emit {
                                             cb(val, cx);

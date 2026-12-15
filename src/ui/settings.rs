@@ -9,7 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use crate::ui::zoom::{logical, px, Zoom};
+use crate::ui::stepped_slider::{Scale, SteppedSlider};
+use crate::ui::zoom::{self, logical, px};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, ElementId, Entity, FontWeight, ImageSource,
     MouseButton, ObjectFit, Pixels, Render, ScrollHandle, SharedString, Subscription, Window,
@@ -586,20 +587,32 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
         .into_any_element()
 }
 
+fn appearance_icon(kind: IconKind, pal: Palette) -> gpui::Div {
+    div()
+        .size(px(26.0))
+        .rounded(px(7.5))
+        .bg(pal.accent_soft)
+        .border_1()
+        .border_color(pal.accent_border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .child(icon(kind, 14.0, pal.accent_fg))
+}
+
+const APPEARANCE_CONTROL_WIDTH: f32 = 282.0;
+
 fn grouped_seg_row(
     kind: IconKind,
-    title: impl Into<SharedString>,
+    title: &'static str,
     with_top_divider: bool,
     pal: Palette,
     leading: Option<AnyElement>,
     options: Vec<AnyElement>,
 ) -> AnyElement {
-    let title = title.into();
     let pill_bg = pal.control_track;
     let mut seg_wrap = div()
-        .w(px(282.0))
-        .max_w_full()
-        .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(3.0))
@@ -612,7 +625,16 @@ fn grouped_seg_row(
     for opt in options {
         seg_wrap = seg_wrap.child(opt);
     }
+    appearance_row(kind, title, with_top_divider, pal, seg_wrap)
+}
 
+fn appearance_row(
+    kind: IconKind,
+    title: &'static str,
+    with_top_divider: bool,
+    pal: Palette,
+    control: gpui::Div,
+) -> AnyElement {
     div()
         .w_full()
         .px(px(12.0))
@@ -631,19 +653,7 @@ fn grouped_seg_row(
                 .items_center()
                 .gap(px(9.0))
                 .min_w_0()
-                .child(
-                    div()
-                        .size(px(26.0))
-                        .rounded(px(7.5))
-                        .bg(pal.accent_soft)
-                        .border_1()
-                        .border_color(pal.accent_border)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(icon(kind, 14.0, pal.accent_fg)),
-                )
+                .child(appearance_icon(kind, pal))
                 .child(
                     div()
                         .text_size(px(12.5))
@@ -652,7 +662,12 @@ fn grouped_seg_row(
                         .child(title),
                 ),
         )
-        .child(seg_wrap)
+        .child(
+            control
+                .w(px(APPEARANCE_CONTROL_WIDTH))
+                .max_w_full()
+                .flex_shrink_0(),
+        )
         .into_any_element()
 }
 
@@ -2250,12 +2265,8 @@ impl SettingsModalView {
         let st_noti = self.store.clone();
         let st_preview = self.store.clone();
         let st_focus = self.store.clone();
-        let zoom_button = |id: &'static str, label, action: Zoom| {
-            let store = self.store.clone();
-            seg_btn(id, None, label, false, pal, move |_, cx| {
-                action.apply(&store, cx);
-            })
-        };
+        let zoom_store = self.store.clone();
+        let zoom_label = t(lang, "Tỷ lệ hiển thị", "App zoom");
 
         let appearance_group = div()
             .w_full()
@@ -2265,22 +2276,11 @@ impl SettingsModalView {
             .border_color(pal.border)
             .flex()
             .flex_col()
-            .child(grouped_seg_row(
-                IconKind::ZoomIn,
-                format!("{} · {}%", t(lang, "Thu phóng", "Zoom"), cfg.ui_zoom),
-                false,
-                pal,
-                vec![
-                    zoom_button("set-zoom-out", "−", Zoom::Out),
-                    zoom_button("set-zoom-reset", t(lang, "Đặt lại", "Reset"), Zoom::Reset),
-                    zoom_button("set-zoom-in", "+", Zoom::In),
-                ],
-            ))
             // 1. Ngôn ngữ giao diện (Tiếng Việt / English)
             .child(grouped_seg_row(
                 IconKind::Globe,
                 t(lang, "Ngôn ngữ", "Language"),
-                true,
+                false,
                 pal,
                 None,
                 vec![
@@ -2809,7 +2809,7 @@ impl SettingsModalView {
             // 4. Cỡ chữ tin nhắn (Nhỏ / Vừa / Lớn)
             .child(grouped_seg_row(
                 IconKind::Sliders,
-                t(lang, "Cỡ chữ tin nhắn", "Font size"),
+                t(lang, "Cỡ chữ tin nhắn", "Message font size"),
                 true,
                 pal,
                 None,
@@ -2860,6 +2860,28 @@ impl SettingsModalView {
                         },
                     ),
                 ],
+            ))
+            .child(appearance_row(
+                IconKind::ZoomIn,
+                zoom_label,
+                true,
+                pal,
+                div().child(SteppedSlider {
+                    id: "set-ui-zoom".into(),
+                    label: zoom_label,
+                    inline: true,
+                    scale: Scale::Progressive,
+                    steps: window_state::ShellSettings::ZOOM_STEPS,
+                    value: cfg.ui_zoom,
+                    default: window_state::ShellSettings::DEFAULT_ZOOM,
+                    format: |value, _| format!("{value}%"),
+                    // Keep the track stationary while dragging. Apply the scale on release.
+                    release_only: true,
+                    disabled: false,
+                    pal,
+                    lang,
+                    on_change: Rc::new(move |value, cx| zoom::set_percent(&zoom_store, value, cx)),
+                }),
             ))
             // 5. Màu chủ đạo (Primary) kèm chọn mã màu tuỳ chỉnh
             .child({
@@ -3119,9 +3141,6 @@ impl SettingsModalView {
 
                     let pop = div()
                         .id("set-pri-hex-popover")
-                        .absolute()
-                        .top(px(30.0))
-                        .right(px(0.0))
                         .w(px(236.0))
                         .p(px(10.0))
                         .rounded(px(12.0))
@@ -3231,7 +3250,13 @@ impl SettingsModalView {
                                         .child(t(lang, "Xong", "Done")),
                                 ),
                         );
-                    hex_wrap = hex_wrap.child(gpui::deferred(pop).with_priority(74));
+                    // Let GPUI flip the picker above the button when zoom limits the space below.
+                    let picker = gpui::anchored()
+                        .anchor(gpui::Anchor::TopRight)
+                        .offset(gpui::point(px(0.0), px(30.0)))
+                        .child(pop);
+                    let overlay = div().absolute().top_0().right_0().child(picker);
+                    hex_wrap = hex_wrap.child(gpui::deferred(overlay).with_priority(74));
                 }
 
                 div()
@@ -3273,7 +3298,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .w(px(282.0))
+                            .w(px(APPEARANCE_CONTROL_WIDTH))
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -3329,7 +3354,7 @@ impl SettingsModalView {
                     )
                     .child(
                         div()
-                            .w(px(282.0))
+                            .w(px(APPEARANCE_CONTROL_WIDTH))
                             .flex_shrink_0()
                             .flex()
                             .items_center()

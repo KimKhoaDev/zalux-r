@@ -1,8 +1,9 @@
 //! UI dimensions use design pixels. GPUI supplies viewport and pointer coordinates
 //! in window pixels, already adjusted for the monitor's DPI.
+#![allow(clippy::disallowed_methods)] // The only UI module that converts to native GPUI pixels.
 use std::cell::Cell;
 
-use gpui::{size, App, Entity, InputPreference, Keystroke, Pixels, PlatformDisplay, Size};
+use gpui::{size, App, Entity, InputPreference, Keystroke, Pixels, PlatformDisplay, Size, Window};
 
 use crate::app::{AppEvent, AppStore};
 use crate::system::{window_state::ShellSettings, SystemManager};
@@ -20,6 +21,19 @@ pub fn logical(value: Pixels) -> f32 {
     f32::from(value) / SCALE.get()
 }
 
+pub fn unscaled_window_size(w: f64, h: f64) -> Size<Pixels> {
+    size(gpui::px(w as f32), gpui::px(h as f32))
+}
+
+/// Root normally sets the rem size during frame preparation. Native popups
+/// without a component Root need the same value before laying out their children.
+pub fn sync_rem_size(window: &mut Window, cx: &App) {
+    let rem = gpui_component::Theme::global(cx).font_size;
+    if window.rem_size() != rem {
+        window.set_rem_size(rem);
+    }
+}
+
 /// Only for windows sized to their content. Saved desktop geometry is already
 /// in window pixels and must never be multiplied again on restore.
 pub fn window_size(w: f64, h: f64, display: Option<&dyn PlatformDisplay>) -> Size<Pixels> {
@@ -31,7 +45,7 @@ pub fn window_size(w: f64, h: f64, display: Option<&dyn PlatformDisplay>) -> Siz
 }
 
 #[derive(Clone, Copy)]
-pub enum Zoom {
+enum Zoom {
     In,
     Out,
     Reset,
@@ -51,30 +65,34 @@ impl Zoom {
         }
     }
 
-    fn percent(self, current: u16) -> u16 {
+    fn percent(self, current: i16) -> i16 {
+        let steps = ShellSettings::ZOOM_STEPS;
+        let Ok(index) = steps.binary_search(&current) else {
+            return ShellSettings::DEFAULT_ZOOM;
+        };
         match self {
-            Self::In => (current + 10).min(ShellSettings::ZOOM_MAX),
-            Self::Out => (current - 10).max(ShellSettings::ZOOM_MIN),
-            Self::Reset => 100,
+            Self::In => steps[(index + 1).min(steps.len() - 1)],
+            Self::Out => steps[index.saturating_sub(1)],
+            Self::Reset => ShellSettings::DEFAULT_ZOOM,
         }
     }
+}
 
-    pub fn apply(self, store: &Entity<AppStore>, cx: &mut App) {
-        let current = store.read(cx).shell_settings.ui_zoom;
-        let percent = self.percent(current);
-        if current == percent {
-            return;
-        }
-        SystemManager::update_shell_settings(serde_json::json!({ "ui_zoom": percent }));
-        SCALE.set(percent as f32 / 100.0);
-        let theme = store.update(cx, |s, cx| {
-            s.shell_settings.ui_zoom = percent;
-            cx.emit(AppEvent::ZoomChanged);
-            cx.notify();
-            s.shell_settings.theme.clone()
-        });
-        super::theme::sync_gpui_component_theme(&theme, None, cx);
+pub fn set_percent(store: &Entity<AppStore>, percent: i16, cx: &mut App) {
+    if store.read(cx).shell_settings.ui_zoom == percent
+        || !ShellSettings::ZOOM_STEPS.contains(&percent)
+    {
+        return;
     }
+    SystemManager::update_shell_settings(serde_json::json!({ "ui_zoom": percent }));
+    SCALE.set(percent as f32 / 100.0);
+    let theme = store.update(cx, |s, cx| {
+        s.shell_settings.ui_zoom = percent;
+        cx.emit(AppEvent::ZoomChanged);
+        cx.notify();
+        s.shell_settings.theme.clone()
+    });
+    super::theme::sync_gpui_component_theme(&theme, None, cx);
 }
 
 pub fn init(store: Entity<AppStore>, cx: &mut App) {
@@ -86,7 +104,8 @@ pub fn init(store: Entity<AppStore>, cx: &mut App) {
         if let Some(zoom) = Zoom::shortcut(&event.keystroke) {
             cx.stop_propagation();
             window.prevent_default();
-            zoom.apply(&store, cx);
+            let percent = zoom.percent(store.read(cx).shell_settings.ui_zoom);
+            set_percent(&store, percent, cx);
         }
     })
     .detach();
@@ -120,8 +139,10 @@ mod tests {
 
     #[test]
     fn zoom_steps_stop_at_limits_and_reset() {
-        assert_eq!(Zoom::In.percent(100), 110);
-        assert_eq!(Zoom::Out.percent(100), 90);
+        for pair in ShellSettings::ZOOM_STEPS.windows(2) {
+            assert_eq!(Zoom::In.percent(pair[0]), pair[1]);
+            assert_eq!(Zoom::Out.percent(pair[1]), pair[0]);
+        }
         assert_eq!(Zoom::In.percent(160), 160);
         assert_eq!(Zoom::Out.percent(80), 80);
         assert_eq!(Zoom::Reset.percent(140), 100);

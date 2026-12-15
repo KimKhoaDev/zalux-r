@@ -1,5 +1,7 @@
 //! Root GPUI Shell và điều phối toàn bộ giao diện Zalux (3-pane + Login + Overlays + Cửa sổ cuộc gọi).
 
+#![deny(clippy::disallowed_methods)]
+
 pub mod active_call_window;
 pub mod app_lock;
 pub mod bubbles;
@@ -40,7 +42,7 @@ use gpui::prelude::FluentBuilder as _;
 use crate::ui::zoom::{logical, px};
 use gpui::{
     Animation, AnimationExt as _, BoxShadow, MouseButton, StatefulInteractiveElement as _,
-    StyledImage as _, div, ease_out_quint, point, size,
+    StyledImage as _, div, ease_out_quint, point,
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, Styled, Subscription, Window,
 };
@@ -175,7 +177,7 @@ impl RootShell {
                 AppEvent::LoggedInChanged(logged_in) => {
                     if *logged_in {
                         let (w, h, max) = system::saved_chat_window_size();
-                        window.resize(size(gpui::px(w as f32), gpui::px(h as f32)));
+                        window.resize(zoom::unscaled_window_size(w, h));
                         if max && !window.is_maximized() {
                             window.zoom_window();
                         }
@@ -1221,6 +1223,7 @@ fn append_csd_resize_handles(mut root: gpui::Stateful<gpui::Div>) -> gpui::State
 
 impl Render for RootShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        zoom::sync_rem_size(window, cx);
         // Giải phóng ngay GPU Texture Atlas của các ảnh đã bị đuổi khỏi LRU hoặc sau khi đóng Lightbox.
         let _ = crate::app::media_cache::flush_dropped_images_in_window(window, cx);
 

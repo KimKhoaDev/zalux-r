@@ -238,6 +238,7 @@ impl IncomingCallWindowView {
 
 impl Render for IncomingCallWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        super::zoom::sync_rem_size(window, cx);
         let (lang, theme, cfg_qr_enabled, cfg_replies) = {
             let s = self.store.read(cx);
             (
