@@ -35,7 +35,12 @@ fn render_login_qr(token: &str) -> Option<String> {
     use image::{ImageBuffer, ImageFormat, Luma};
     use qrcodegen::{QrCode, QrCodeEcc};
 
-    if token.is_empty() || token.contains(['&', '#', '?']) || token.contains(char::is_whitespace) {
+    const MAX_TOKEN_BYTES: usize = 512;
+    if !(1..=MAX_TOKEN_BYTES).contains(&token.len())
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'&' | b'#' | b'?'))
+    {
         return None;
     }
     let payload = format!("http://zaloapp.com/qr/l?tk={token}");
@@ -331,7 +336,9 @@ impl AppCore {
                         self.emit_status(json!({"state": "expired"}));
                         return;
                     };
-                    qr.token_id = token;
+                    if !token.is_empty() {
+                        qr.token_id = token;
+                    }
                     qr.scan_url = scan_url;
                     qr.confirm_url = confirm_url;
                     qr.retry_secs = retry_secs.clamp(1, 60);
@@ -1023,8 +1030,11 @@ mod tests {
     #[test]
     fn local_qr_render_is_a_png_and_changes_with_token() {
         use base64::Engine as _;
-        assert!(render_login_qr("").is_none());
-        assert!(render_login_qr("one&tk=two").is_none());
+        for bad in ["", "a&b", "a#b", "a?b", "a b", "a\0b", "a\x7f", "a\n", "mã"] {
+            assert!(render_login_qr(bad).is_none());
+        }
+        assert!(render_login_qr(&"x".repeat(513)).is_none());
+        assert!(render_login_qr(&"x".repeat(512)).is_some());
         let first = render_login_qr("test-token-1").unwrap();
         assert_ne!(first, render_login_qr("test-token-2").unwrap());
         let png = base64::engine::general_purpose::STANDARD.decode(first).unwrap();

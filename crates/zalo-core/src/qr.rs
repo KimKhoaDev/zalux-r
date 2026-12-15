@@ -346,7 +346,8 @@ fn rotation_status(resp: &serde_json::Value) -> Option<QrStatus> {
     let img = field("base64_qr");
     let scan = field("chk_wait_scan");
     let confirm = field("chk_wait_cfirm");
-    let token = field("ntk");
+    // Giữ nguyên token để render_login_qr phát hiện cả ký tự điều khiển ở hai đầu.
+    let token = data["ntk"].as_str().unwrap_or("");
     let rotates_token = !token.is_empty() && !scan.is_empty();
     if img.is_empty() && !rotates_token && resp["error_code"].as_i64() != Some(-20) {
         return None;
