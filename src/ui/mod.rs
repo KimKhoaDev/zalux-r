@@ -30,6 +30,8 @@ pub mod sidebar_edge;
 pub mod contact_manager;
 pub mod storage_modal;
 pub mod theme;
+pub mod stepped_slider;
+pub mod wallpaper;
 
 use std::time::Duration;
 
@@ -151,8 +153,10 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
 
+        crate::app::wallpaper::sync(&store, cx);
         let mut subs = Vec::new();
         subs.push(cx.observe_in(&store, window, |this, _, window, cx| {
+            crate::app::wallpaper::sync(&this.store, cx);
             let unread = this.store.read(cx).unread_total();
             if unread != this.last_title_unread {
                 this.last_title_unread = unread;
@@ -2228,6 +2232,17 @@ impl Render for RootShell {
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
             root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+        }
+
+        if let Some(dialog) = wallpaper::render(&self.store, pal, lang, cx) {
+            let st = self.store.clone();
+            root = root.capture_key_down(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    crate::app::wallpaper::close(&st, cx);
+                }
+                cx.stop_propagation();
+            });
+            root = root.child(gpui::deferred(dialog).with_priority(60));
         }
 
         // --- Toast thông báo ---

@@ -821,6 +821,7 @@ impl ChatPaneView {
             .w_full()
             .bg(pal.chat_bg)
             .overflow_hidden()
+            .children(self.store.read(cx).wallpaper.current(&tid).map(super::wallpaper::background))
             .child(msg_list)
             .child(chat_scrollbar);
 
@@ -2316,6 +2317,17 @@ impl ChatPaneView {
                         cx.notify();
                     });
                     social_actions::conv_now(st_mute.clone(), "mute", !muted, cx);
+                }),
+            ));
+
+            let st_wallpaper = self.store.clone();
+            let tid_wallpaper = tid.clone();
+            menu = menu.child(menu_row(
+                "cmenu-wallpaper",
+                IconKind::Image,
+                t(lang, "Hình nền trò chuyện", "Chat wallpaper"),
+                Box::new(move |cx| {
+                    crate::app::wallpaper::open(&st_wallpaper, Some(tid_wallpaper.clone()), cx);
                 }),
             ));
 

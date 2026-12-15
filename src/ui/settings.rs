@@ -2144,6 +2144,7 @@ impl SettingsModalView {
         let st_th_dark = self.store.clone();
         let st_th_light = self.store.clone();
         let st_th_sys = self.store.clone();
+        let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
         let st_ff_sys = self.store.clone();
@@ -3204,10 +3205,39 @@ impl SettingsModalView {
             .flex()
             .flex_col()
             .gap(px(4.5))
-            .child(section_title(
-                t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                pal,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title(
+                        t(lang, "Giao diện & hiển thị", "Appearance & display"),
+                        pal,
+                    ))
+                    .child(
+                        div()
+                            .id("set-wallpaper")
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .h(px(26.0))
+                            .px(px(9.0))
+                            .rounded(px(7.5))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .cursor_pointer()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .hover(move |s| s.bg(pal.surface3).border_color(pal.border_strong))
+                            .child(icon(IconKind::Image, 13.0, pal.accent_fg))
+                            .child(t(lang, "Hình nền", "Wallpaper"))
+                            .on_click(move |_, _, cx| {
+                                crate::app::wallpaper::open(&st_wallpaper, None, cx);
+                            }),
+                    ),
+            )
             .child(appearance_group)
             .child(
                 div()
