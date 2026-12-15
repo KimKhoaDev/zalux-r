@@ -6649,6 +6649,55 @@ fn push_rtf_run_into_row(
     row
 }
 
+/// Mã hoá 1 `RtfRun` thành đoạn HTML an toàn (`<b>`, `<i>`, `<u>`, `<s>`, `<a href="...">`)
+/// để dựng bằng `TextView::html(...).selectable(true)` (bôi đen & `Ctrl+C` được).
+fn append_rtf_run_html(html: &mut String, run: &zalo_app::rtf::RtfRun) {
+    if run.bold {
+        html.push_str("<b>");
+    }
+    if run.italic {
+        html.push_str("<i>");
+    }
+    if run.underline {
+        html.push_str("<u>");
+    }
+    if run.strike {
+        html.push_str("<s>");
+    }
+    for piece in split_urls(&run.text) {
+        match piece {
+            TextLinkPart::Plain(p) => html.push_str(&escape_html_plain(p)),
+            TextLinkPart::Url(u) => {
+                html.push_str("<a href=\"");
+                html.push_str(&escape_html_attr(u));
+                html.push_str("\">");
+                html.push_str(&escape_html_plain(u));
+                html.push_str("</a>");
+            }
+        }
+    }
+    if run.strike {
+        html.push_str("</s>");
+    }
+    if run.underline {
+        html.push_str("</u>");
+    }
+    if run.italic {
+        html.push_str("</i>");
+    }
+    if run.bold {
+        html.push_str("</b>");
+    }
+}
+
+fn rtf_line_has_inline_emoji(line: &zalo_app::rtf::RtfLine) -> bool {
+    line.runs.iter().any(|r| {
+        api::tokenize_emoji(&r.text)
+            .iter()
+            .any(|p| matches!(p, api::EmojiPart::Emoji { .. }))
+    })
+}
+
 fn render_rtf_document(
     store: &Entity<AppStore>,
     doc: &zalo_app::rtf::RtfDocument,
@@ -6736,6 +6785,83 @@ fn render_rtf_document(
             continue;
         }
 
+        let line_max_w = (inner_text_max_w - line.indent as f32).max(80.0);
+        let first_fg = line
+            .runs
+            .first()
+            .and_then(|r| r.color.as_deref())
+            .and_then(parse_hex_color)
+            .unwrap_or(default_fg);
+        let first_fsz = line
+            .runs
+            .first()
+            .and_then(|r| r.font_size)
+            .map(|s| s as f32)
+            .unwrap_or(base_font_px);
+        let uniform_line = !rtf_line_has_inline_emoji(line)
+            && line.runs.iter().all(|r| {
+                let rfg = r
+                    .color
+                    .as_deref()
+                    .and_then(parse_hex_color)
+                    .unwrap_or(default_fg);
+                let rfsz = r.font_size.map(|s| s as f32).unwrap_or(base_font_px);
+                rfg == first_fg && (rfsz - first_fsz).abs() < 0.1 && r.bg_color.is_none()
+            });
+
+        if uniform_line {
+            let mut html = String::with_capacity(128);
+            let mut plain_acc = String::new();
+            match line.list {
+                zalo_app::rtf::RtfListKind::Unordered => {
+                    html.push_str("<b>• </b>");
+                    plain_acc.push_str("• ");
+                }
+                zalo_app::rtf::RtfListKind::Ordered => {
+                    let ord_num = ord_counters
+                        .get(&(line.indent / 16))
+                        .copied()
+                        .unwrap_or(0);
+                    let prefix = format!("{ord_num}. ");
+                    html.push_str("<b>");
+                    html.push_str(&prefix);
+                    html.push_str("</b>");
+                    plain_acc.push_str(&prefix);
+                }
+                zalo_app::rtf::RtfListKind::None => {}
+            }
+            for run in &line.runs {
+                append_rtf_run_html(&mut html, run);
+                plain_acc.push_str(&run.text);
+            }
+            let fit_w = estimate_plain_line_px(&plain_acc, first_fsz, line_max_w);
+            let line_h = px((first_fsz * 1.38).round());
+            let tv_id = ElementId::Name(SharedString::from(format!(
+                "rtf-tv-{seed:x}-{line_idx}"
+            )));
+            wrap = wrap.child(
+                div()
+                    .pl(px(line.indent as f32))
+                    .w(px(fit_w + line.indent as f32))
+                    .max_w(px(inner_text_max_w))
+                    .min_w(px(0.0))
+                    .child(
+                        TextView::html(tv_id, html)
+                            .selectable(true)
+                            .text_size(px(first_fsz))
+                            .line_height(line_h)
+                            .text_color(first_fg)
+                            .on_link_click(|href, _ev, _win, _cx| {
+                                let target = href.as_ref();
+                                if target.starts_with("http://") || target.starts_with("https://") {
+                                    crate::app::open_external(target);
+                                }
+                            }),
+                    ),
+            );
+            continue;
+        }
+
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -6775,7 +6901,7 @@ fn render_rtf_document(
         }
 
         let mut tok_idx = 0usize;
-        for run in &line.runs {
+        for (ri, run) in line.runs.iter().enumerate() {
             let fg = run
                 .color
                 .as_deref()
@@ -6783,6 +6909,40 @@ fn render_rtf_document(
                 .unwrap_or(default_fg);
             let fsz = run.font_size.map(|s| s as f32).unwrap_or(base_font_px);
             let run_bg = run.bg_color.as_deref().and_then(parse_hex_color);
+            let run_has_emoji = api::tokenize_emoji(&run.text)
+                .iter()
+                .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
+            if !run_has_emoji && run_bg.is_none() && !run.text.is_empty() {
+                let mut html = String::with_capacity(run.text.len() + 16);
+                append_rtf_run_html(&mut html, run);
+                let fit_w = estimate_plain_line_px(&run.text, fsz, line_max_w);
+                let line_h = px((fsz * 1.38).round());
+                let tv_id = ElementId::Name(SharedString::from(format!(
+                    "rtf-run-tv-{seed:x}-{line_idx}-{ri}"
+                )));
+                row = row.child(
+                    div()
+                        .w(px(fit_w))
+                        .max_w_full()
+                        .min_w(px(0.0))
+                        .child(
+                            TextView::html(tv_id, html)
+                                .selectable(true)
+                                .text_size(px(fsz))
+                                .line_height(line_h)
+                                .text_color(fg)
+                                .on_link_click(|href, _ev, _win, _cx| {
+                                    let target = href.as_ref();
+                                    if target.starts_with("http://")
+                                        || target.starts_with("https://")
+                                    {
+                                        crate::app::open_external(target);
+                                    }
+                                }),
+                        ),
+                );
+                continue;
+            }
             row = push_rtf_run_into_row(
                 row,
                 store,
@@ -7748,5 +7908,25 @@ mod tests {
         let q = quote_of(&m).expect("quote");
         assert!(!q.msg.contains("photo-stal"), "raw CDN URL must not leak: {}", q.msg);
         assert_eq!(q.thumb, "https://photo-stal-3.zdn.vn/gr/589841b657e1fdbfa4f0/2aOboRIm.jpg");
+    }
+
+    #[test]
+    fn append_rtf_run_html_preserves_styles_and_links() {
+        let run = zalo_app::rtf::RtfRun {
+            text: "Xem <link> https://zalo.me/test nhé".into(),
+            bold: true,
+            italic: true,
+            underline: false,
+            strike: false,
+            color: Some("#c62828".into()),
+            bg_color: None,
+            font_size: None,
+        };
+        let mut html = String::new();
+        append_rtf_run_html(&mut html, &run);
+        assert!(html.starts_with("<b><i>"));
+        assert!(html.ends_with("</i></b>"));
+        assert!(html.contains("&lt;link&gt;"));
+        assert!(html.contains("<a href=\"https://zalo.me/test\">https://zalo.me/test</a>"));
     }
 }
