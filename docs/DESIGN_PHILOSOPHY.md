@@ -6,7 +6,9 @@ Tài liệu này mô tả triết lý giao diện và các chuẩn mực tương
 
 ## 1. Tối giản có kỷ luật (Minimal, Intentional Chrome)
 
-- **Thanh điều hướng trái (Rail) chỉ dành cho không gian làm việc cốt lõi:** Rail hiện chứa các mục điều hướng cấp cao (`Tin nhắn`, `Danh bạ`, `Thông báo`, `Thùng rác`) và `Thiết lập` ở đáy. Không gắn cứng lối tắt mở một hội thoại cụ thể (như *Tài liệu của tôi / Cloud*) hay công cụ tiện ích rời rạc lên Rail vì sẽ phá vỡ tính đồng nhất giữa *chuyển chế độ* và *lối tắt*, đồng thời làm chật không gian cho các trụ cột tương lai.
+- **Thanh điều hướng trái (Rail) phân tầng rõ & tối giản:**
+  - **Cụm trên** dành cho các không gian làm việc / tab điều hướng cốt lõi (`Tin nhắn`, `Danh bạ`, `Thông báo`, `Thùng rác`).
+  - **Cụm dưới** (tách bởi khoảng trống phía trên `Thiết lập`) chỉ đặt các lối tắt nền tảng thiết yếu quen thuộc (như *Tài liệu của tôi / Cloud* ngay trên icon `Thiết lập`, tương đồng Zalo gốc), phải căn đúng kích thước nút & độ lớn quang học đồng đều với nút `Thiết lập` (`42×42`, bo `11px`, icon ~`19px`) để không tạo cảm giác lệch. Không gắn các lối tắt hội thoại cá nhân tuỳ tiện hay tiện ích rời rạc lên Rail.
 - **Đặt thao tác đúng ngữ cảnh:** Ưu tiên menu chuột phải, thanh thao tác nổi khi hover, ô tìm kiếm nhanh hoặc menu Avatar thay vì nhân đôi cùng một nút ở nhiều vị trí.
 - **Không phô bày rườm rà:** Ví dụ với tính năng đa cửa sổ/đa hồ sơ, giữ một biểu tượng System Tray gọn gàng như bình thường với menu chọn tài khoản, không nhân bản nhiều icon hay vẽ thêm nhãn màu thừa lên cửa sổ.
 
