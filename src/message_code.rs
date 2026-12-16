@@ -2,13 +2,14 @@
 use std::ops::Range;
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct Span {
+pub(crate) struct Span<'a> {
     pub source: Range<usize>,
     pub body: Range<usize>,
     pub block: bool,
+    pub label: Option<&'a str>,
 }
 
-pub(crate) fn spans(text: &str) -> Vec<Span> {
+pub(crate) fn spans(text: &str) -> Vec<Span<'_>> {
     let mut result = Vec::new();
     let mut at = 0;
     while let Some(pos) = text[at..].find('`') {
@@ -29,15 +30,18 @@ pub(crate) fn spans(text: &str) -> Vec<Span> {
         if !block && (body.contains('\n') || text[end..].starts_with("``")) {
             continue;
         }
-        // Cho phép tên ngôn ngữ trên dòng mở, ví dụ ```sql.
+        let mut label = None;
         if block {
-            if let Some((lang, rest)) = body.split_once('\n') {
-                if lang
-                    .trim()
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"+#_-".contains(&b))
+            if let Some((line, rest)) = body.split_once('\n') {
+                let name = line.trim();
+                if name.is_empty()
+                    || (name.bytes().any(|b| b.is_ascii_alphanumeric())
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".+#_-".contains(&b)))
                 {
-                    from += lang.len() + 1;
+                    label = (!name.is_empty()).then_some(name);
+                    from += line.len() + 1;
                     body = rest;
                 }
             }
@@ -52,6 +56,7 @@ pub(crate) fn spans(text: &str) -> Vec<Span> {
                 source: start..at,
                 body: from..from + body.len(),
                 block,
+                label,
             });
         }
     }
@@ -149,6 +154,21 @@ mod tests {
         for line in ["chuỗi `lẻ", "```abc", "``", "`  `", "`x\ny`"] {
             assert!(spans(line).is_empty());
         }
+    }
+
+    #[test]
+    fn block_label_is_separate_from_body_and_preserved_on_the_wire() {
+        for label in ["sql", "JSON", "init.sql", ".env", "C++", "C#", ""] {
+            let text = format!("``` {label} \r\n  :D @All\r\n```");
+            let code = &spans(&text)[0];
+            assert_eq!(code.label, (!label.is_empty()).then_some(label));
+            assert_eq!(&text[code.body.clone()], "  :D @All");
+            assert_eq!(wire_text(&text), text);
+        }
+        let text = "```SELECT *\nFROM t\n```";
+        let code = &spans(text)[0];
+        assert_eq!(code.label, None);
+        assert_eq!(&text[code.body.clone()], "SELECT *\nFROM t");
     }
 
     #[test]

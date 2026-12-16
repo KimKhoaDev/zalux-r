@@ -3,8 +3,8 @@ use super::{
     api, escape_html_plain, icon, px, social_actions, t, App, AppStore, Entity, IconKind,
     MouseButton, Palette, TextLinkPart, TextView,
 };
-use crate::message_code;
-use gpui::{div, prelude::*, AnyElement, ElementId, SharedString};
+use crate::{i18n::Lang, message_code};
+use gpui::{div, prelude::*, AnyElement, ElementId, FontWeight, SharedString, Window};
 use std::collections::HashMap;
 
 /// Chỉ tách link hoặc sprite ở ngoài mã. Giữ cả cặp dấu cho Codes::append.
@@ -186,7 +186,7 @@ impl Codes {
                 {
                     return;
                 }
-                copy(&store, code, cx);
+                copy(&store, code, true, cx);
             } else if let Some(member) = mentions.as_ref().and_then(|m| m.get(href)) {
                 social_actions::open_person_card(store.clone(), member.clone(), cx);
             } else if href.starts_with("http://") || href.starts_with("https://") {
@@ -196,21 +196,137 @@ impl Codes {
     }
 }
 
-fn copy(store: &Entity<AppStore>, code: &str, cx: &mut App) {
-    let ok = crate::app::copy_to_clipboard(code);
-    store.update(cx, |s, cx| {
-        let message = if ok {
-            t(s.lang(), "Đã sao chép", "Copied")
-        } else {
-            t(s.lang(), "Không thể sao chép", "Could not copy")
-        };
-        s.show_toast(message, !ok, cx);
-    });
+fn inline_confirmation(code: &str, lang: Lang) -> String {
+    let mut chars = code
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c });
+    let mut preview: String = chars.by_ref().take(24).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    }
+    format!("{}: {preview}", t(lang, "Đã sao chép", "Copied"))
 }
 
-fn block(store: &Entity<AppStore>, code: &str, width: f32, pal: Palette, cx: &App) -> AnyElement {
+fn copy(store: &Entity<AppStore>, code: &str, inline: bool, cx: &mut App) -> bool {
+    let ok = crate::app::copy_to_clipboard(code);
+    store.update(cx, |s, cx| {
+        let lang = s.lang();
+        if !ok {
+            s.show_toast(t(lang, "Không thể sao chép", "Could not copy"), true, cx);
+        } else if inline {
+            s.show_toast(inline_confirmation(code, lang), false, cx);
+        } else {
+            s.show_toast(t(lang, "Đã sao chép", "Copied"), false, cx);
+        }
+    });
+    ok
+}
+
+fn badge_text(name: &str) -> String {
+    let mut title = if name.contains('.') {
+        name.to_owned()
+    } else {
+        name.to_ascii_uppercase()
+    };
+    // Nhãn chỉ gồm ASCII. Giữ đuôi file khi thu gọn tên dài.
+    if title.len() > 20 {
+        title.replace_range(10..title.len() - 8, "…");
+    }
+    title
+}
+
+fn block_title(label: Option<&str>, lang: Lang, pal: Palette) -> AnyElement {
+    let Some(name) = label else {
+        return div().child(t(lang, "Mã nguồn", "Code")).into_any_element();
+    };
+    let ext = name.rsplit('.').next().unwrap_or(name).to_ascii_uppercase();
+    let (light, dark) = match ext.as_str() {
+        "SQL" | "DB" => (0x175bb0, 0x91c6ff),
+        "JSON" | "YML" | "YAML" | "TOML" => (0x7241ae, 0xd4b1ff),
+        "SH" | "BASH" | "ZSH" | "PS1" | "ENV" => (0x066852, 0x78dec1),
+        "RS" | "RUST" => (0x9b4117, 0xffb58d),
+        _ => (0x41516a, 0xc2cde0),
+    };
+    let ink = super::hex(if pal.is_dark { dark } else { light });
+    div()
+        .min_w_0()
+        .truncate()
+        .px(px(7.))
+        .py(px(2.))
+        .rounded(px(5.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ink)
+        .bg(ink.opacity(if pal.is_dark { 0.13 } else { 0.09 }))
+        .child(badge_text(name))
+        .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct CopyButton {
+    store: Entity<AppStore>,
+    code: String,
+    pal: Palette,
+}
+
+impl RenderOnce for CopyButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { store, code, pal } = self;
+        let lang = store.read(cx).lang();
+        let timer =
+            window.use_keyed_state(("copy-feedback", super::hash_u64(&code)), cx, |_, _| {
+                None::<gpui::Task<()>>
+            });
+        let (kind, title) = if timer.read(cx).is_some() {
+            (IconKind::Check, t(lang, "Đã chép", "Copied"))
+        } else {
+            (IconKind::Copy, t(lang, "Sao chép", "Copy"))
+        };
+        div()
+            .id("copy")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(5.))
+            .px(px(7.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.surface3))
+            .child(icon(kind, 13., pal.text2))
+            .child(title)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let ok = copy(&store, &code, false, cx);
+                timer.update(cx, |task, cx| {
+                    // Thay Task sẽ huỷ lần hẹn trước nếu bấm lại trên cùng khối.
+                    *task = ok.then(|| {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(1500))
+                                .await;
+                            let _ = this.update(cx, |task, cx| {
+                                *task = None;
+                                cx.notify();
+                            });
+                        })
+                    });
+                    cx.notify();
+                });
+            })
+    }
+}
+
+fn block(
+    store: &Entity<AppStore>,
+    code: &str,
+    label: Option<&str>,
+    width: f32,
+    pal: Palette,
+    cx: &App,
+) -> AnyElement {
     let lang = store.read(cx).lang();
-    let value = code.to_owned();
     let columns = code
         .lines()
         .map(|line| {
@@ -233,7 +349,6 @@ fn block(store: &Entity<AppStore>, code: &str, width: f32, pal: Palette, cx: &Ap
         .bg(pal.surface2)
         .style()
         .clone();
-    let st = store.clone();
     div()
         .w(px(width))
         .max_w_full()
@@ -257,26 +372,13 @@ fn block(store: &Entity<AppStore>, code: &str, width: f32, pal: Palette, cx: &Ap
                 .text_color(pal.muted)
                 .border_b_1()
                 .border_color(pal.border)
-                .child(t(lang, "Mã nguồn", "Code"))
+                .child(block_title(label, lang, pal))
                 .when(!store.read(cx).select_mode, |row| {
-                    row.child(
-                        div()
-                            .id("copy")
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .px(px(7.))
-                            .py(px(4.))
-                            .rounded(px(5.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pal.surface3))
-                            .child(icon(IconKind::Copy, 13., pal.text2))
-                            .child(t(lang, "Sao chép", "Copy"))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                copy(&st, &value, cx);
-                            }),
-                    )
+                    row.child(CopyButton {
+                        store: store.clone(),
+                        code: code.to_owned(),
+                        pal,
+                    })
                 }),
         )
         .child(
@@ -357,6 +459,7 @@ pub(super) fn blocks(
             col = col.child(div().id(("block", end)).child(block(
                 store,
                 &text[s.body.clone()],
+                s.label,
                 width,
                 pal,
                 cx,
@@ -408,6 +511,35 @@ pub(super) fn inline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badge_keeps_filenames_and_uppercases_language_names() {
+        assert_eq!(badge_text("bash"), "BASH");
+        assert_eq!(badge_text("init.sql"), "init.sql");
+        assert_eq!(badge_text(".env"), ".env");
+        assert_eq!(
+            badge_text("migration-2026-12-16-init.sql"),
+            "migration-…init.sql"
+        );
+    }
+
+    #[test]
+    fn confirmation_identifies_the_code_and_shortens_unicode_safely() {
+        assert_eq!(
+            inline_confirmation("FREESHIP50", Lang::Vi),
+            "Đã sao chép: FREESHIP50"
+        );
+        assert_eq!(inline_confirmation("mã\t1", Lang::En), "Copied: mã 1");
+        let prefix = "ế".repeat(24);
+        assert_eq!(
+            inline_confirmation(&prefix, Lang::En),
+            format!("Copied: {prefix}")
+        );
+        assert_eq!(
+            inline_confirmation(&format!("{prefix}x"), Lang::En),
+            format!("Copied: {prefix}…")
+        );
+    }
 
     #[test]
     fn copies_only_the_clicked_code_without_punctuation() {
