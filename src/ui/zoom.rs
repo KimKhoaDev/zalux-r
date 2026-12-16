@@ -25,6 +25,10 @@ pub fn unscaled_window_size(w: f64, h: f64) -> Size<Pixels> {
     size(gpui::px(w as f32), gpui::px(h as f32))
 }
 
+pub fn unscaled_window_origin(x: f64, y: f64) -> gpui::Point<Pixels> {
+    gpui::point(gpui::px(x as f32), gpui::px(y as f32))
+}
+
 /// Root normally sets the rem size during frame preparation. Native popups
 /// without a component Root need the same value before laying out their children.
 pub fn sync_rem_size(window: &mut Window, cx: &App) {
@@ -139,6 +143,16 @@ mod tests {
         assert_eq!(logical(gpui::px(900.0)), 600.0);
         assert_eq!(logical(px(25.0)), 25.0);
         SCALE.set(1.0);
+    }
+
+    #[test]
+    fn saved_desktop_geometry_is_independent_of_zoom() {
+        SCALE.set(2.0);
+        let origin = unscaled_window_origin(-800.0, 75.0);
+        let dimensions = unscaled_window_size(960.0, 640.0);
+        SCALE.set(1.0);
+        assert_eq!(origin, gpui::point(px(-800.0), px(75.0)));
+        assert_eq!(dimensions, size(px(960.0), px(640.0)));
     }
 
     #[test]

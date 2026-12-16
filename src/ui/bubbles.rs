@@ -2323,7 +2323,7 @@ pub fn render_message_row(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
                                 let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
-                                let clipped = f32::from(bounds.bottom()) + 10.0 > top_y;
+                                let clipped = logical(bounds.bottom()) + 10.0 > top_y;
                                 let prev = HOVER_RX_CLIPPED.with(|c| c.get());
                                 if prev != Some((msg_idx, clipped)) {
                                     HOVER_RX_CLIPPED.with(|c| c.set(Some((msg_idx, clipped))));
@@ -2476,7 +2476,7 @@ pub fn render_message_row(
                 })
                 .on_mouse_move(move |ev, _, cx| {
                     let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
-                    if f32::from(ev.position.y) >= top_y - 2.0 {
+                    if logical(ev.position.y) >= top_y - 2.0 {
                         return;
                     }
                     if st_row_mm.read(cx).hovered_msg_idx != Some(msg_idx) {

@@ -89,7 +89,7 @@ fn open_main_window(
                 })
                 .collect();
             if system::window_state::position_is_sane(x as i32, y as i32, &monitors) {
-                bounds.origin = gpui::point(gpui::px(x as f32), gpui::px(y as f32));
+                bounds.origin = ui::zoom::unscaled_window_origin(x, y);
             }
         }
     }

@@ -1062,10 +1062,8 @@ impl ChatPaneView {
                             |_, _, _| (),
                             move |bounds, _, _window, cx| {
                                 // Ghi nhận mép trên của khung chatbox để ẩn `rx-defer` khi bong bóng trôi vào sau chatbox.
-                                crate::ui::bubbles::set_chat_composer_top_y(f32::from(
-                                    bounds.top(),
-                                ));
-                                let h = f32::from(bounds.size.height);
+                                crate::ui::bubbles::set_chat_composer_top_y(logical(bounds.top()));
+                                let h = logical(bounds.size.height);
                                 if h > 20.0 && (h - composer_h_cell.get()).abs() > 1.5 {
                                     composer_h_cell.set(h);
                                     let weak = weak_measure.clone();
