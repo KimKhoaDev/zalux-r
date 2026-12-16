@@ -637,6 +637,31 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
     }
 }
 
+fn selection_contrast(bg: Hsla, selection: Hsla) -> f32 {
+    let luminance = |color: Hsla| {
+        let rgb = color.to_rgb();
+        let byte = |channel: f32| (channel * 255.0).round() as u32;
+        relative_luminance((byte(rgb.r) << 16) | (byte(rgb.g) << 8) | byte(rgb.b))
+    };
+    let a = luminance(bg);
+    let b = luminance(bg.blend(selection));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn text_selection_color(pal: &Palette) -> Hsla {
+    // Đo sau khi pha lên cả hai nền tin nhắn. Ngưỡng thấp hơn một chút
+    // so với độ tương phản của vùng chọn xanh mặc định (khoảng 1.15:1).
+    let incoming = if pal.is_dark { pal.surface2 } else { pal.surface };
+    if [incoming, pal.mine]
+        .into_iter()
+        .any(|bg| selection_contrast(bg, pal.accent_soft) < 1.14)
+    {
+        pal.accent_fg.alpha(0.22)
+    } else {
+        pal.accent_soft
+    }
+}
+
 fn apply_component_palette(th: &mut Theme, pal: Palette) {
     let c = &mut th.colors;
     c.background = pal.bg;
@@ -645,7 +670,7 @@ fn apply_component_palette(th: &mut Theme, pal: Palette) {
     c.input = pal.border_strong;
     c.ring = pal.accent;
     c.caret = pal.accent_fg;
-    c.selection = pal.accent_soft;
+    c.selection = text_selection_color(&pal);
     c.accent = pal.surface3;
     c.accent_foreground = pal.text;
     c.muted = pal.surface2;
@@ -715,6 +740,45 @@ mod tests {
         assert_ne!(d.bg, l.bg);
         assert_ne!(d.chat_bg, l.chat_bg);
         assert_ne!(d.mine, l.mine);
+    }
+
+    #[test]
+    fn selection_stays_visible_when_primary_matches_message_background() {
+        // Chỉ đổi bản sao bảng màu để không ảnh hưởng các test chạy song song.
+        for (mut pal, primary, mine) in [
+            (light_palette(), 0xffffff, 0xffffff),
+            (light_palette(), 0xf0f9ff, 0xfdfeff),
+            (dark_palette(), 0x000000, 0x090f19),
+            (oled_palette(), 0x1b1b1e, 0x141417),
+        ] {
+            pal.accent_soft = hexa(primary, pal.accent_soft.a);
+            pal.accent_fg = hex(readable_accent_fg_rgb(primary, pal.is_dark));
+            pal.mine = hex(mine);
+            let incoming = if pal.is_dark { pal.surface2 } else { pal.surface };
+            let selection = text_selection_color(&pal);
+            for bg in [incoming, pal.mine] {
+                assert!(selection_contrast(bg, selection) >= 1.2, "primary #{primary:06x}");
+            }
+        }
+    }
+
+    #[test]
+    fn selection_checks_sent_messages_even_when_received_messages_are_clear() {
+        let mut pal = light_palette();
+        let primary = 0xf13af1;
+        pal.accent_soft = hexa(primary, pal.accent_soft.a);
+        pal.accent_fg = hex(readable_accent_fg_rgb(primary, false));
+        pal.mine = hex(mix_rgb(0xffffff, primary, 0.13));
+        assert!(selection_contrast(pal.surface, pal.accent_soft) >= 1.14);
+        assert!(selection_contrast(pal.mine, pal.accent_soft) < 1.14);
+        assert!(selection_contrast(pal.mine, text_selection_color(&pal)) >= 1.14);
+    }
+
+    #[test]
+    fn selection_keeps_default_blue_on_all_themes() {
+        for pal in [light_palette(), dark_palette(), oled_palette()] {
+            assert_eq!(text_selection_color(&pal), pal.accent_soft);
+        }
     }
 
     #[test]
