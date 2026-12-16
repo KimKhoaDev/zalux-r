@@ -3,6 +3,8 @@
 //! Hỗ trợ đầy đủ 2 bảng màu **Obsidian Dark** và **Light**, chuyển đổi tức thì
 //! cùng với đồng bộ `gpui_component::ThemeMode`.
 
+pub(crate) mod custom_font;
+
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
@@ -23,7 +25,7 @@ pub const NATIVE_UI_FONT_FAMILY: &str = "Inter";
 static SYSTEM_LIGHT_APPEARANCE: AtomicBool = AtomicBool::new(false);
 // 0 = unsynced, 1 = dark, 2 = light
 static SYNCED_THEME_STATE: AtomicU8 = AtomicU8::new(0);
-// 0 = system (native), 1 = Inter, 2 = Be Vietnam Pro
+// 0 = system (native), 1 = Inter, 2 = Be Vietnam Pro, 3 = custom
 static ACTIVE_FONT_PREF: AtomicU8 = AtomicU8::new(0);
 /// Màu chủ đạo đang kích hoạt (`0x00RRGGBB`, `0xFF00_0000` = dùng mặc định Zalo Blue).
 const DEFAULT_PRIMARY_SENTINEL: u32 = 0xFF00_0000;
@@ -201,11 +203,12 @@ pub fn readable_accent_fg_rgb(rgb: u32, is_dark: bool) -> u32 {
     cur
 }
 
-/// Cập nhật lựa chọn phông chữ toàn cục (`"system"` | `"inter"` | `"be_vietnam_pro"`).
+/// Cập nhật lựa chọn phông chữ toàn cục.
 pub fn set_ui_font_pref(pref: &str) {
     let code = match pref.trim() {
         "inter" => 1,
         "be_vietnam_pro" => 2,
+        "custom" => 3,
         _ => 0,
     };
     ACTIVE_FONT_PREF.store(code, Ordering::Relaxed);
@@ -213,11 +216,12 @@ pub fn set_ui_font_pref(pref: &str) {
 
 /// Tên họ phông chữ đang áp dụng cho mọi cửa sổ GPUI.
 #[inline]
-pub fn current_ui_font_family() -> &'static str {
+pub fn current_ui_font_family() -> gpui::SharedString {
     match ACTIVE_FONT_PREF.load(Ordering::Relaxed) {
-        1 => "Inter",
-        2 => "Be Vietnam Pro",
-        _ => NATIVE_UI_FONT_FAMILY,
+        1 => "Inter".into(),
+        2 => "Be Vietnam Pro".into(),
+        3 => custom_font::family().unwrap_or_else(|| NATIVE_UI_FONT_FAMILY.into()),
+        _ => NATIVE_UI_FONT_FAMILY.into(),
     }
 }
 
@@ -238,7 +242,11 @@ pub fn bundled_ui_fonts() -> Vec<Cow<'static, [u8]>> {
 
 /// Shared emoji & symbol fallback chain prioritizing the synthesized Zalo Emoji `sbix` font.
 pub fn emoji_font_fallbacks() -> FontFallbacks {
-    FontFallbacks::from_fonts(vec![
+    font_fallbacks(ACTIVE_FONT_PREF.load(Ordering::Relaxed) == 3)
+}
+
+pub(super) fn font_fallbacks(custom: bool) -> FontFallbacks {
+    let mut families = vec![
         "Zalo Emoji".into(),
         "Segoe UI Emoji".into(),
         "Twemoji".into(),
@@ -248,7 +256,15 @@ pub fn emoji_font_fallbacks() -> FontFallbacks {
         "Noto Sans Symbols 2".into(),
         "Noto Sans Symbols".into(),
         "Symbola".into(),
-    ])
+    ];
+    if custom {
+        // DirectWrite chỉ tìm phông dự phòng trong bộ phông của hệ thống.
+        #[cfg(target_os = "windows")]
+        families.push("Segoe UI".into());
+        #[cfg(not(target_os = "windows"))]
+        families.push("Be Vietnam Pro".into());
+    }
+    FontFallbacks::from_fonts(families)
 }
 
 /// Update the cached OS appearance so `"system"` theme resolves dynamically to light or dark.
@@ -551,7 +567,7 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
         && (mode_changed
             || SYNCED_THEME_STATE.load(Ordering::Relaxed) != target_tag
             || SYNCED_PRIMARY_RGB.load(Ordering::Relaxed) != active_primary
-            || Theme::global(cx).font_family.as_ref() != active_font)
+            || Theme::global(cx).font_family != active_font)
     {
         let pal = if light {
             light_palette()
@@ -559,7 +575,7 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
             dark_palette()
         };
         Theme::update(cx, |th| {
-            th.font_family = active_font.into();
+            th.font_family = active_font;
             apply_component_palette(th, pal);
         });
         SYNCED_THEME_STATE.store(target_tag, Ordering::Relaxed);

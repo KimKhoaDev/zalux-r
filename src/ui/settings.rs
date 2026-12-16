@@ -1,6 +1,8 @@
 //! Hộp thoại Thiết lập Zalux trên GPUI (5 tab:
 //! Chung · Riêng tư · Âm thanh · Phản hồi nhanh · Hệ thống) + modal Đồng bộ lịch sử.
 
+mod font_picker;
+
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -677,6 +679,7 @@ pub struct SettingsModalView {
     release_preview_open: bool,
     release_diff_only: bool,
     selected_release_tag: Option<String>,
+    font_picker: font_picker::Picker,
     font_dropdown_open: bool,
     font_closed_at: Option<std::time::Instant>,
     sidebar_config_open: bool,
@@ -747,6 +750,7 @@ impl SettingsModalView {
                 }
                 this.editing_qr_idx = None;
                 this.release_preview_open = false;
+                this.font_picker.dismiss();
                 this.font_dropdown_open = false;
                 this.sidebar_config_open = false;
                 this.primary_hex_open = false;
@@ -804,6 +808,7 @@ impl SettingsModalView {
             release_preview_open: false,
             release_diff_only: true,
             selected_release_tag: None,
+            font_picker: Default::default(),
             font_dropdown_open: false,
             font_closed_at: None,
             sidebar_config_open: false,
@@ -964,6 +969,10 @@ impl SettingsModalView {
             cx.notify();
             return true;
         }
+        if self.font_picker.dismiss() {
+            cx.notify();
+            return true;
+        }
         if self.font_dropdown_open {
             self.font_dropdown_open = false;
             cx.notify();
@@ -987,6 +996,7 @@ impl SettingsModalView {
         self.playing_file = None;
         self.editing_qr_idx = None;
         self.release_preview_open = false;
+        self.font_picker.dismiss();
         self.font_dropdown_open = false;
         self.sidebar_config_open = false;
         self.primary_hex_open = false;
@@ -1013,6 +1023,7 @@ impl SettingsModalView {
         if tab != SettingsTab::QuickReply {
             self.editing_qr_idx = None;
         }
+        self.font_picker.dismiss();
         self.font_dropdown_open = false;
         self.sidebar_config_open = false;
         self.primary_hex_open = false;
@@ -2147,9 +2158,6 @@ impl SettingsModalView {
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
-        let st_ff_sys = self.store.clone();
-        let st_ff_inter = self.store.clone();
-        let st_ff_bvp = self.store.clone();
         let st_fn_sm = self.store.clone();
         let st_fn_md = self.store.clone();
         let st_fn_lg = self.store.clone();
@@ -2267,7 +2275,7 @@ impl SettingsModalView {
             ))
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({
-                let font_choices: [(&'static str, &'static str); 3] = [
+                let font_choices = [
                     (
                         "system",
                         #[cfg(target_os = "windows")]
@@ -2279,8 +2287,11 @@ impl SettingsModalView {
                     ),
                     ("inter", "Inter"),
                     ("be_vietnam_pro", "Be Vietnam Pro"),
+                    ("browse", t(lang, "Tuỳ chỉnh (.ttf)…", "Custom (.ttf)…")),
                 ];
-                let active_key = if cur_font_fam.is_empty() {
+                let active_key = if cur_font_fam.is_empty()
+                    || (cur_font_fam == "custom" && crate::ui::theme::custom_font::family().is_none())
+                {
                     "system"
                 } else {
                     cur_font_fam.as_str()
@@ -2290,6 +2301,11 @@ impl SettingsModalView {
                     .find(|(k, _)| *k == active_key)
                     .map(|(_, l)| *l)
                     .unwrap_or(t(lang, "Hệ thống", "System"));
+                let active_label = if active_key == "custom" {
+                    crate::ui::theme::current_ui_font_family()
+                } else {
+                    SharedString::from(active_label)
+                };
                 let dd_open = self.font_dropdown_open;
                 let view_toggle = cx.entity().clone();
                 let view_out = cx.entity().clone();
@@ -2358,7 +2374,6 @@ impl SettingsModalView {
                     );
 
                 if dd_open {
-                    let st_choices = [st_ff_sys, st_ff_inter, st_ff_bvp];
                     let mut popup = div()
                         .id("set-font-dd-popup")
                         .occlude()
@@ -2387,10 +2402,9 @@ impl SettingsModalView {
                                 }
                             });
                         });
-                    for ((fkey, flabel), st_pick) in
-                        font_choices.into_iter().zip(st_choices.into_iter())
-                    {
-                        let is_sel = active_key == fkey;
+                    for (fkey, flabel) in font_choices {
+                        let st_pick = self.store.clone();
+                        let is_sel = active_key == fkey || (active_key == "custom" && fkey == "browse");
                         let view_close = cx.entity().clone();
                         popup = popup.child(
                             div()
@@ -2412,12 +2426,17 @@ impl SettingsModalView {
                                 .hover(move |s| s.bg(pal.surface2))
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
+                                    if fkey == "browse" {
+                                        view_close.update(cx, |this, cx| this.browse_font(cx));
+                                        return;
+                                    }
                                     apply_shell_patch(
                                         &st_pick,
                                         json!({ "font_family": fkey }),
                                         Some(window),
                                         cx,
                                     );
+                                    cx.refresh_windows();
                                     view_close.update(cx, |this, cx| {
                                         this.font_dropdown_open = false;
                                         cx.notify();
@@ -2443,6 +2462,9 @@ impl SettingsModalView {
                                 )
                                 .when(is_sel, |d| {
                                     d.child(icon(IconKind::Check, 13.5, pal.accent_fg))
+                                })
+                                .when(fkey == "browse" && !is_sel, |d| {
+                                    d.child(icon(IconKind::Folder, 14.0, pal.muted))
                                 }),
                         );
                     }
@@ -5884,6 +5906,9 @@ impl Render for SettingsModalView {
         }
 
         let pal = palette(&cfg.theme);
+        if let Some(preview) = self.render_font_preview(lang, pal, cx) {
+            return preview;
+        }
         let has_update_notice = update_state.has_update_notice();
         let update_ready = matches!(update_state.phase, UpdatePhase::ReadyToRestart { .. });
 
