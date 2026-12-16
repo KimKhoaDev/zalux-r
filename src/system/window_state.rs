@@ -33,10 +33,10 @@ impl WindowState {
     /// được restore/ghi đè — giữ nguyên flow resize login hiện hữu.
     /// So theo kích thước LOGICAL để đúng trên cả màn HiDPI.
     pub fn is_chat_layout(&self) -> bool {
-        // Ngưỡng theo effect trong App: logged-in scale lên 1180×780 khi
-        // width < 1000; state chỉ được coi là chat khi đủ rộng.
+        // Chỉ cần đạt kích thước tối thiểu của cửa sổ chat (500×560) để nhớ cả cỡ hẹp (giao diện mobile);
+        // login 400×640 vẫn bị loại vì hẹp hơn 500.
         let (w, h) = self.logical_size();
-        w >= 1000.0 && h >= 560.0
+        w >= 500.0 && h >= 560.0
     }
 
     /// Quy đổi về logical size/position để đưa vào tao.

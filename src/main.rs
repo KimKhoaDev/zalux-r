@@ -68,7 +68,27 @@ fn open_main_window(
         (boot_win.inner_w, boot_win.inner_h, boot_win.maximized)
     };
     let win_size = size(px(w as f32), px(h as f32));
-    let bounds = Bounds::centered(None, win_size, cx);
+    let mut bounds = Bounds::centered(None, win_size, cx);
+    if logged_in {
+        if let Some((x, y)) = system::saved_chat_window_origin() {
+            let monitors: Vec<system::window_state::Rect> = cx
+                .displays()
+                .iter()
+                .map(|d| {
+                    let b = d.bounds();
+                    (
+                        f32::from(b.origin.x) as i32,
+                        f32::from(b.origin.y) as i32,
+                        f32::from(b.size.width) as u32,
+                        f32::from(b.size.height) as u32,
+                    )
+                })
+                .collect();
+            if system::window_state::position_is_sane(x as i32, y as i32, &monitors) {
+                bounds.origin = gpui::point(px(x as f32), px(y as f32));
+            }
+        }
+    }
     let window_bounds = if maximized && !selftest::is_headless_self_test() {
         WindowBounds::Maximized(bounds)
     } else {
@@ -117,6 +137,7 @@ fn open_main_window(
                     f32::from(vp.width) as f64,
                     f32::from(vp.height) as f64,
                     window.is_maximized(),
+                    system::window_origin(window),
                 );
             }
             true
@@ -598,6 +619,7 @@ fn main() {
                                         f32::from(vp.width) as f64,
                                         f32::from(vp.height) as f64,
                                         window.is_maximized(),
+                                        system::window_origin(window),
                                     );
                                 }
                                 window.remove_window();
@@ -649,6 +671,7 @@ fn main() {
                                     f32::from(vp.width) as f64,
                                     f32::from(vp.height) as f64,
                                     window.is_maximized(),
+                                    system::window_origin(window),
                                 );
                             }
                         });

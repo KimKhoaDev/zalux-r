@@ -123,15 +123,15 @@ impl SystemManager {
     }
 
     /// Lưu hình học cửa sổ GPUI (logical size & maximized state) — tự bỏ qua nếu là cửa sổ login.
-    pub fn save_window_geometry(width: f64, height: f64, maximized: bool) {
-        if width < 700.0 || height < 480.0 {
+    pub fn save_window_geometry(width: f64, height: f64, maximized: bool, origin: (f64, f64)) {
+        if width < 500.0 || height < 560.0 {
             return;
         }
         let state = window_state::WindowState {
             width: width.round().max(500.0) as u32,
             height: height.round().max(560.0) as u32,
-            x: 0,
-            y: 0,
+            x: origin.0.round() as i32,
+            y: origin.1.round() as i32,
             scale: 1.0,
             maximized,
         };
@@ -223,6 +223,19 @@ pub fn saved_chat_window_size() -> (f64, f64, bool) {
     } else {
         (1180.0, 780.0, false)
     }
+}
+
+/// Vị trí (logical) góc trên-trái của cửa sổ; khi đang phóng to là vị trí lúc chưa phóng to.
+pub fn window_origin(window: &gpui::Window) -> (f64, f64) {
+    let o = window.window_bounds().get_bounds().origin;
+    (f32::from(o.x) as f64, f32::from(o.y) as f64)
+}
+
+/// Vị trí cửa sổ chat đã lưu lần đóng trước. `None` nếu chưa lưu (state cũ không có vị trí).
+pub fn saved_chat_window_origin() -> Option<(f64, f64)> {
+    let saved = window_state::load_window_state(&window_state::shell_data_dir());
+    // shortcut: (0,0) coi như "chưa lưu" vì state cũ mặc định 0,0; cửa sổ đúng góc (0,0) sẽ được căn giữa.
+    (saved.is_chat_layout() && (saved.x != 0 || saved.y != 0)).then(|| saved.logical_position())
 }
 
 #[derive(Clone, Debug, Default)]

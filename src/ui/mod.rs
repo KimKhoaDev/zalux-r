@@ -74,7 +74,7 @@ pub struct RootShell {
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
     lightbox: Entity<lightbox::LightboxView>,
     modals: Entity<modals::GlobalModalsView>,
-    pending_geom: Option<(f64, f64, bool)>,
+    pending_geom: Option<(f64, f64, bool, (f64, f64))>,
     geom_save_seq: u64,
     last_title_unread: i64,
     last_window_title: String,
@@ -220,9 +220,9 @@ impl RootShell {
             let vp = window.viewport_size();
             let w = f32::from(vp.width) as f64;
             let h = f32::from(vp.height) as f64;
-            if this.store.read(cx).logged_in && w >= 700.0 && h >= 480.0 {
+            if this.store.read(cx).logged_in && w >= 500.0 && h >= 560.0 {
                 let max = window.is_maximized();
-                this.pending_geom = Some((w, h, max));
+                this.pending_geom = Some((w, h, max, system::window_origin(window)));
                 this.geom_save_seq = this.geom_save_seq.wrapping_add(1);
                 let seq = this.geom_save_seq;
                 cx.spawn(async move |weak, cx| {
@@ -239,9 +239,9 @@ impl RootShell {
                         })
                         .ok()
                         .flatten();
-                    if let Some((sw, sh, smax)) = to_save {
+                    if let Some((sw, sh, smax, sorigin)) = to_save {
                         let _ = crate::app::spawn_bg(async move {
-                            system::SystemManager::save_window_geometry(sw, sh, smax);
+                            system::SystemManager::save_window_geometry(sw, sh, smax, sorigin);
                         })
                         .await;
                     }
