@@ -1,4 +1,4 @@
-//! Một phông giao diện riêng cho Zalux, dùng chung giữa các cửa sổ và tài khoản.
+//! Phông giao diện đã thêm vào Zalux, dùng chung giữa các cửa sổ và tài khoản.
 use std::{
     borrow::Cow,
     fs::{self, File},
@@ -11,15 +11,77 @@ use gpui::{SharedString, TextSystem};
 use sha2::{Digest, Sha256};
 use ttf_parser::{name_id, Face};
 
-const FILE: &str = "custom.ttf";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-// GPUI giữ các phông đã đăng ký cho đến khi thoát. Không nạp lặp lại khi xem trước.
+// GPUI giữ các phông đã đăng ký cho đến khi thoát. Không nạp lặp lại khi chọn lại.
 const SESSION_BYTES: usize = 32 * 1024 * 1024;
-static REGISTERED: Mutex<Vec<([u8; 32], usize)>> = Mutex::new(Vec::new());
+static REGISTERED: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
 static FAMILY: RwLock<Option<SharedString>> = RwLock::new(None);
 
 pub(crate) fn family() -> Option<SharedString> {
     FAMILY.read().ok()?.clone()
+}
+
+// "custom" là bản sao custom.ttf từ phiên bản đầu của trình chọn phông.
+pub(crate) fn is_custom(key: &str) -> bool {
+    key == "custom"
+        || key
+            .strip_prefix("custom:")
+            .is_some_and(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn saved_path(dir: &Path, key: &str) -> Result<std::path::PathBuf, FontError> {
+    if !is_custom(key) {
+        return Err(FontError::Invalid);
+    }
+    let id = key.strip_prefix("custom:").unwrap_or("custom");
+    Ok(dir.join(format!("{id}.ttf")))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Choice {
+    pub key: String,
+    pub name: String,
+}
+
+// Chỉ quét lần đầu mở menu, trên luồng nền. Không giữ byte hoặc đăng ký tất cả
+// các phông với GPUI khi khởi động.
+pub(crate) fn choices(dir: &Path) -> Vec<Choice> {
+    let Ok(files) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<_> = files
+        .flatten()
+        .filter_map(|file| {
+            if !file.file_type().ok()?.is_file() {
+                return None;
+            }
+            let filename = file.file_name();
+            let stem = filename.to_str()?.strip_suffix(".ttf")?;
+            let key = if stem == "custom" {
+                "custom".to_owned()
+            } else {
+                format!("custom:{stem}")
+            };
+            is_custom(&key).then(|| (file.metadata().and_then(|m| m.modified()).ok(), key))
+        })
+        .collect();
+    files.sort();
+    let mut result = Vec::new();
+    for (_, key) in files {
+        if let Ok(font) = FontFile::saved(dir, &key) {
+            if font.builtin().is_none()
+                && !result
+                    .iter()
+                    .any(|c: &Choice| c.name.eq_ignore_ascii_case(&font.name))
+            {
+                result.push(Choice {
+                    key,
+                    name: font.name,
+                });
+            }
+        }
+    }
+    result
 }
 
 #[derive(Debug, PartialEq)]
@@ -28,10 +90,13 @@ pub(crate) enum FontError {
     TooLarge,
     SessionFull,
     Io,
+    Duplicate,
+    Save,
 }
 
 pub(crate) struct FontFile {
     bytes: Vec<u8>,
+    pub key: String,
     pub name: String,
     legacy_name: Option<String>,
     pub missing_vietnamese: bool,
@@ -80,6 +145,7 @@ impl FontFile {
             .chain('Ạ'..='ỹ')
             .any(|c| face.glyph_index(c).is_none());
         Ok(Self {
+            key: format!("custom:{:x}", Sha256::digest(&bytes)),
             bytes,
             name,
             legacy_name,
@@ -87,16 +153,37 @@ impl FontFile {
         })
     }
 
+    pub fn builtin(&self) -> Option<&'static str> {
+        if self.name.eq_ignore_ascii_case("Inter") {
+            Some("inter")
+        } else if self.name.eq_ignore_ascii_case("Be Vietnam Pro") {
+            Some("be_vietnam_pro")
+        } else {
+            None
+        }
+    }
+
+    pub fn saved(dir: &Path, key: &str) -> Result<Self, FontError> {
+        let path = saved_path(dir, key)?;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(FontError::Io);
+        }
+        let font = Self::read(&path)?;
+        if key != "custom" && font.key != key {
+            return Err(FontError::Invalid);
+        }
+        Ok(font)
+    }
+
     pub fn register(mut self, text: &TextSystem) -> Result<Self, FontError> {
-        let digest: [u8; 32] = Sha256::digest(&self.bytes).into();
         let mut fonts = REGISTERED.lock().map_err(|_| FontError::Invalid)?;
-        if !fonts.iter().any(|(hash, _)| hash == &digest) {
+        if !fonts.iter().any(|(hash, _)| hash == &self.key) {
             if fonts.iter().map(|(_, n)| n).sum::<usize>() + self.bytes.len() > SESSION_BYTES {
                 return Err(FontError::SessionFull);
             }
             text.add_fonts(vec![Cow::Owned(self.bytes.clone())])
                 .map_err(|_| FontError::Invalid)?;
-            fonts.push((digest, self.bytes.len()));
+            fonts.push((self.key.clone(), self.bytes.len()));
         }
         drop(fonts);
         let names = text.all_font_names();
@@ -115,6 +202,10 @@ impl FontFile {
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let path = saved_path(dir, &self.key).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        if Self::saved(dir, &self.key).is_ok() {
+            return Ok(());
+        }
         fs::create_dir_all(dir)?;
         let temp = dir.join(format!(
             ".custom-{}-{}.tmp",
@@ -127,7 +218,7 @@ impl FontFile {
         let mut file = File::create_new(&temp)?;
         let result = file.write_all(&self.bytes).and_then(|_| file.sync_all());
         drop(file);
-        let result = result.and_then(|_| fs::rename(&temp, dir.join(FILE)));
+        let result = result.and_then(|_| fs::rename(&temp, path));
         if result.is_err() {
             let _ = fs::remove_file(temp);
         }
@@ -140,9 +231,11 @@ pub(crate) fn directory() -> std::path::PathBuf {
 }
 
 pub(crate) fn startup_font() -> Option<FontFile> {
-    (crate::system::window_state::settings().font_family == "custom")
-        .then(|| FontFile::read(&directory().join(FILE)).ok())
-        .flatten()
+    let key = crate::system::window_state::settings().font_family;
+    if !is_custom(&key) {
+        return None;
+    }
+    FontFile::saved(&directory(), &key).ok()
 }
 
 #[cfg(test)]
@@ -169,7 +262,7 @@ mod tests {
         assert!(!font.missing_vietnamese);
         fs::remove_file(source).unwrap();
         font.save(&dir).unwrap();
-        let saved = FontFile::read(&dir.join(FILE)).unwrap();
+        let saved = FontFile::saved(&dir, &font.key).unwrap();
         assert_eq!(saved.name, font.name);
         assert_eq!(saved.bytes, font.bytes);
         fs::remove_dir_all(dir).unwrap();
@@ -181,7 +274,8 @@ mod tests {
         let path = dir.join("input.ttf");
         let src = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
         fs::write(&path, src).unwrap();
-        FontFile::read(&path).unwrap().save(&dir).unwrap();
+        let original = FontFile::read(&path).unwrap();
+        original.save(&dir).unwrap();
         fs::write(&path, &src[..64]).unwrap();
         assert!(matches!(FontFile::read(&path), Err(FontError::Invalid)));
         File::create(&path)
@@ -189,7 +283,53 @@ mod tests {
             .set_len(MAX_BYTES as u64 + 1)
             .unwrap();
         assert!(matches!(FontFile::read(&path), Err(FontError::TooLarge)));
-        assert_eq!(FontFile::read(&dir.join(FILE)).unwrap().name, "Inter");
+        assert_eq!(FontFile::saved(&dir, &original.key).unwrap().name, "Inter");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imported_families_survive_reselection_and_skip_duplicates_and_corrupt_copies() {
+        let dir = temp("list");
+        let file = dir.join("input.ttf");
+        // Đổi tên trong dữ liệu kiểm thử, không cần thêm phông mới vào kho mã.
+        let mut fonts = Vec::new();
+        for family in ["TestA", "TestB"] {
+            let mut bytes = include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec();
+            let utf16 = |s: &str| {
+                s.encode_utf16()
+                    .flat_map(u16::to_be_bytes)
+                    .collect::<Vec<_>>()
+            };
+            let original = utf16("Inter");
+            let replacement = utf16(family);
+            while let Some(index) = bytes.windows(original.len()).position(|w| w == original) {
+                bytes[index..index + original.len()].copy_from_slice(&replacement);
+            }
+            fs::write(&file, bytes).unwrap();
+            let font = FontFile::read(&file).unwrap();
+            assert_eq!(font.name, family);
+            font.save(&dir).unwrap();
+            font.save(&dir).unwrap();
+            fonts.push(font);
+        }
+        fs::remove_file(file).unwrap();
+        let list = choices(&dir);
+        assert_eq!(list.len(), 2);
+        for font in &fonts {
+            assert!(list
+                .iter()
+                .any(|entry| entry.key == font.key && entry.name == font.name));
+            assert_eq!(FontFile::saved(&dir, &font.key).unwrap().bytes, font.bytes);
+        }
+        fs::write(saved_path(&dir, &fonts[0].key).unwrap(), &fonts[1].bytes).unwrap();
+        assert_eq!(
+            choices(&dir),
+            [Choice {
+                key: fonts[1].key.clone(),
+                name: fonts[1].name.clone()
+            }]
+        );
+        assert!(saved_path(&dir, "custom:../bad").is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

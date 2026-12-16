@@ -1538,7 +1538,9 @@ pub fn render_message_row(
                         .px(px(12.0))
                         .py(px(3.5))
                         .rounded_full()
-                        .bg(if pal.is_dark {
+                        .bg(if pal.is_oled {
+                            pal.surface2
+                        } else if pal.is_dark {
                             hexa(0x161d2b, 0.90)
                         } else {
                             hexa(0x0f172a, 0.08)
@@ -6403,7 +6405,9 @@ fn render_system_note(
         .px(px(13.0))
         .py(px(5.0))
         .rounded_full()
-        .bg(if pal.is_dark {
+        .bg(if pal.is_oled {
+            pal.surface2
+        } else if pal.is_dark {
             hexa(0x161d2b, 0.82)
         } else {
             hexa(0xffffff, 0.92)
@@ -6432,7 +6436,7 @@ fn render_system_note(
                     .when(ai > 0, |el| el.ml(px(-5.0)))
                     .rounded_full()
                     .border_1()
-                    .border_color(if pal.is_dark { hex(0x161d2b) } else { hex(0xffffff) })
+                    .border_color(if pal.is_dark { pal.surface2 } else { hex(0xffffff) })
                     .child(render_avatar(store, aurl, aname, 18.0, false, pal, cx)),
             );
         }

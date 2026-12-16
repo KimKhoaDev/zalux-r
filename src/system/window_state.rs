@@ -94,11 +94,13 @@ pub fn default_quick_replies() -> Vec<String> {
 pub struct ShellSettings {
     /// Giao diện: `"dark"` | `"light"` | `"system"`.
     pub theme: String,
+    /// Nền đen tuyệt đối khi giao diện hiện tại là tối.
+    pub oled_dark: bool,
     /// Ngôn ngữ hiển thị: `"vi"` | `"en"`.
     pub lang: String,
     /// Cỡ chữ tin nhắn: `"sm"` | `"md"` | `"lg"`.
     pub font_size: String,
-    /// Phông chữ giao diện: `"system"` (mặc định OS sắc nét như Chrome) | `"inter"` | `"be_vietnam_pro"` | `"custom"`.
+    /// Phông chữ giao diện: `"system"` (mặc định OS sắc nét như Chrome) | `"inter"` | `"be_vietnam_pro"` | `"custom:<sha256>"`.
     pub font_family: String,
     /// Nhấn Enter để gửi (`false` → Ctrl+Enter gửi, Enter xuống dòng).
     pub send_on_enter: bool,
@@ -197,6 +199,7 @@ impl Default for ShellSettings {
     fn default() -> Self {
         Self {
             theme: "dark".into(),
+            oled_dark: false,
             lang: "vi".into(),
             font_size: "md".into(),
             font_family: "system".into(),
@@ -237,6 +240,11 @@ impl Default for ShellSettings {
     }
 }
 
+fn valid_font_family(key: &str) -> bool {
+    matches!(key, "system" | "inter" | "be_vietnam_pro")
+        || crate::ui::theme::custom_font::is_custom(key)
+}
+
 impl ShellSettings {
     /// Đếm số lớp bảo vệ riêng tư đang bật (0..=3).
     pub fn privacy_count(&self) -> usize {
@@ -255,7 +263,8 @@ impl ShellSettings {
         };
         for (k, v) in obj {
             match k.as_str() {
-                "send_on_enter"
+                "oled_dark"
+                | "send_on_enter"
                 | "notifications"
                 | "notify_hide_preview"
                 | "notify_when_focused"
@@ -275,6 +284,7 @@ impl ShellSettings {
                 | "sidebar_bubble_timer_bar" => {
                     let Some(b) = v.as_bool() else { continue };
                     match k.as_str() {
+                        "oled_dark" => out.oled_dark = b,
                         "send_on_enter" => out.send_on_enter = b,
                         "notifications" => out.notifications = b,
                         "notify_hide_preview" => out.notify_hide_preview = b,
@@ -318,7 +328,7 @@ impl ShellSettings {
                 }
                 "font_family" => {
                     if let Some(s) = v.as_str() {
-                        if matches!(s, "system" | "inter" | "be_vietnam_pro" | "custom") {
+                        if valid_font_family(s) {
                             out.font_family = s.to_string();
                         }
                     }
@@ -551,7 +561,7 @@ impl ShellSettings {
         if !matches!(self.font_size.as_str(), "sm" | "md" | "lg") {
             self.font_size = "md".to_string();
         }
-        if !matches!(self.font_family.as_str(), "system" | "inter" | "be_vietnam_pro" | "custom") {
+        if !valid_font_family(&self.font_family) {
             self.font_family = "system".to_string();
         }
         if let Some(rgb) = crate::ui::theme::parse_hex_rgb(&self.primary_color) {
@@ -1073,6 +1083,7 @@ mod tests {
     fn shell_settings_serde_json_roundtrip_keeps_keys() {
         let s = ShellSettings {
             theme: "light".into(),
+            oled_dark: false,
             lang: "en".into(),
             font_size: "lg".into(),
             font_family: "inter".into(),
@@ -1121,7 +1132,8 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 37);
+        assert_eq!(obj.len(), 38);
+        assert_eq!(v["oled_dark"], false);
         assert_eq!(v["sidebar_bubble_timer_bar"], false);
         assert_eq!(v["primary_color"], "#eab308");
         assert_eq!(v["sidebar_reveal_mode"], "hover");
@@ -1161,16 +1173,31 @@ mod tests {
     #[test]
     fn custom_font_roundtrips_and_rejects_paths_in_settings() {
         let dir = temp_dir("custom-font");
+        let key = format!("custom:{}", "ab".repeat(32));
         let custom = ShellSettings::default()
-            .merged_with_patch(&serde_json::json!({ "font_family": "custom" }));
+            .merged_with_patch(&serde_json::json!({ "font_family": key }));
         save_shell_settings(&dir, &custom);
         let loaded = load_shell_settings(&dir);
-        assert_eq!(loaded.font_family, "custom");
+        assert_eq!(loaded.font_family, key);
         let invalid = loaded.merged_with_patch(&serde_json::json!({ "font_family": "../font.ttf" }));
-        assert_eq!(invalid.font_family, "custom");
+        assert_eq!(invalid.font_family, key);
+        assert!(!valid_font_family("custom:../../font.ttf"));
+        assert!(valid_font_family("custom"));
         let reset = loaded.merged_with_patch(&serde_json::json!({ "font_family": "system" }));
         assert_eq!(reset.font_family, "system");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn oled_dark_preserves_theme_and_survives_settings_reload() {
+        let old: ShellSettings = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
+        assert!(!old.oled_dark);
+        let on = old.merged_with_patch(&serde_json::json!({"oled_dark": true}));
+        let saved = serde_json::to_string(&on).unwrap();
+        let loaded: ShellSettings = serde_json::from_str(&saved).unwrap();
+        assert!(loaded.oled_dark);
+        assert_eq!(loaded.theme, "system");
+        assert_eq!(loaded.merged_with_patch(&serde_json::json!({"oled_dark":"yes"})), on);
     }
 
     #[test]

@@ -482,13 +482,14 @@ fn main() {
                 s.shell_settings.primary_color.clone(),
             )
         };
-        if initial_font == "custom" {
+        if ui::theme::custom_font::is_custom(&initial_font) {
             if let Some(font) = custom_font.and_then(|f| f.register(cx.text_system()).ok()) {
                 font.activate();
             } else {
                 tracing::warn!("[ui-font] Không thể nạp phông tuỳ chỉnh, dùng phông hệ thống");
             }
         }
+        ui::theme::set_oled_dark(store.read(cx).shell_settings.oled_dark);
         ui::theme::set_ui_font_pref(&initial_font);
         ui::theme::set_primary_color(&initial_primary);
         ui::theme::sync_gpui_component_theme(&initial_theme, None, cx);
