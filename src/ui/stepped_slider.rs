@@ -1,11 +1,12 @@
 //! Thanh kéo phân nấc dùng chung (Flat 2.5D Filleted + vật lý lò xo + tooltip khi kéo).
+mod percent;
 mod track;
 
 use super::icons::{icon, IconKind};
 use super::theme::{hexa, Palette};
 use crate::i18n::{t, Lang};
-use gpui::prelude::*;
 use crate::ui::zoom::{logical, px};
+use gpui::prelude::*;
 use gpui::{
     canvas, deferred, div, point, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId,
     FontFeatures, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
@@ -24,6 +25,7 @@ struct SliderModel {
     plump: f32,
     locked_idx: usize,
     last_external: i16,
+    editor: Option<percent::Editor>,
     dragging: bool,
     last_tick: Option<Instant>,
     track_bounds: Bounds<Pixels>,
@@ -65,7 +67,8 @@ impl SliderModel {
         } else {
             (350.0_f32, 24.0_f32)
         };
-        self.vel = (self.vel + (self.target_pos - self.pos) * stiffness * dt) * (-damping * dt).exp();
+        self.vel =
+            (self.vel + (self.target_pos - self.pos) * stiffness * dt) * (-damping * dt).exp();
         self.pos = (self.pos + self.vel * dt).clamp(0.0, last_f);
         self.plump *= (-13.0 * dt).exp();
         if self.plump < 0.004 {
@@ -88,7 +91,7 @@ impl SliderModel {
 
     fn lock_to(&mut self, idx: usize, emit: bool) -> Option<(OnChange, i16)> {
         let next = idx.min(self.last());
-        let changed = next != self.locked_idx;
+        let changed = next != self.locked_idx || self.last_external != self.steps[next];
         self.locked_idx = next;
         self.target_pos = next as f32;
         if changed {
@@ -125,6 +128,8 @@ pub struct SteppedSlider {
     pub id: ElementId,
     pub label: &'static str,
     pub inline: bool,
+    /// Optional typed percentage limit, independent of the last slider preset.
+    pub percent_input_max: Option<i16>,
     pub scale: Scale,
     pub steps: &'static [i16],
     pub value: i16,
@@ -145,6 +150,19 @@ fn nearest(steps: &[i16], value: i16) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
+// Interpolate between uneven presets without rounding a typed percentage.
+fn position(steps: &[i16], value: i16) -> f32 {
+    let hi = steps.partition_point(|&step| step < value);
+    if hi == 0 {
+        return 0.0;
+    }
+    if hi == steps.len() {
+        return (hi - 1) as f32;
+    }
+    let lo = hi - 1;
+    lo as f32 + f32::from(value.abs_diff(steps[lo])) / f32::from(steps[hi].abs_diff(steps[lo]))
+}
+
 #[cfg(test)]
 fn index(position: f32, steps: &[i16]) -> usize {
     position.round().clamp(0.0, (steps.len() - 1) as f32) as usize
@@ -157,8 +175,8 @@ fn magnetic_pos(x: f32, left: f32, width: f32, last: usize) -> (f32, usize) {
     let raw = ((x - left - pad) / span).clamp(0.0, 1.0) * last as f32;
     let snapped = raw.round().clamp(0.0, last as f32);
     let delta = raw - snapped;
-    let pulled = (snapped + delta.signum() * (delta.abs() * 2.0).powf(1.45) * 0.5)
-        .clamp(0.0, last as f32);
+    let pulled =
+        (snapped + delta.signum() * (delta.abs() * 2.0).powf(1.45) * 0.5).clamp(0.0, last as f32);
     (pulled, snapped as usize)
 }
 
@@ -168,6 +186,7 @@ impl RenderOnce for SteppedSlider {
             id,
             label,
             inline,
+            percent_input_max,
             steps,
             scale,
             value,
@@ -186,13 +205,15 @@ impl RenderOnce for SteppedSlider {
         let reset_idx = nearest(steps, default);
         let model = window.use_keyed_state(id.clone(), cx, |_, _: &mut Context<SliderModel>| {
             let init_idx = nearest(steps, value);
+            let pos = position(steps, value);
             SliderModel {
-                pos: init_idx as f32,
+                pos,
                 vel: 0.0,
-                target_pos: init_idx as f32,
+                target_pos: pos,
                 plump: 0.0,
                 locked_idx: init_idx,
                 last_external: value,
+                editor: None,
                 dragging: false,
                 last_tick: None,
                 track_bounds: Bounds::default(),
@@ -216,10 +237,10 @@ impl RenderOnce for SteppedSlider {
             }
             if m.last_external != value {
                 m.last_external = value;
-                let target = nearest(steps, value);
-                if !m.dragging && m.locked_idx != target {
-                    m.locked_idx = target;
-                    m.target_pos = target as f32;
+                m.editor = None;
+                if !m.dragging {
+                    m.locked_idx = nearest(steps, value);
+                    m.target_pos = position(steps, value);
                     m.plump = 0.85;
                 }
             }
@@ -239,9 +260,10 @@ impl RenderOnce for SteppedSlider {
         }
 
         let last = steps.len() - 1;
-        let modified = !disabled && idx != reset_idx;
+        let shown = if dragging { steps[idx] } else { value };
+        let modified = !disabled && shown != default;
         let can_reset = modified;
-        let value_text = format(steps[idx], lang);
+        let value_text = format(shown, lang);
         let tip_text = value_text.clone();
 
         let track = track::Track {
@@ -256,6 +278,7 @@ impl RenderOnce for SteppedSlider {
 
         let model_paint = model.clone();
         let model_reset = model.clone();
+        let model_edit = model.clone();
 
         // Tooltip nổi bám theo đầu kéo khi đang kéo chuột.
         let drag_tooltip = if dragging && track_w > 1.0 {
@@ -311,19 +334,22 @@ impl RenderOnce for SteppedSlider {
             .items_center()
             .h(px(if inline { 33.0 } else { 46.0 }))
             .gap(px(10.0))
-            .when(!inline, |row| row.px(px(12.0)).child(
-                div()
-                    .w(px(74.0))
-                    .flex_shrink_0()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if disabled { pal.muted } else { pal.text })
-                    .child(label),
-            ))
+            .when(!inline, |row| {
+                row.px(px(12.0)).child(
+                    div()
+                        .w(px(74.0))
+                        .flex_shrink_0()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if disabled { pal.muted } else { pal.text })
+                        .child(label),
+                )
+            })
             .child(
                 div()
                     .relative()
-                    .when(inline, |track| track.ml(px(-7.0)))
+                    // Align the first dot with the leading edge of the settings controls.
+                    .when(inline, |track| track.ml(px(5.0 - track::TRACK_PAD_X)))
                     .flex_1()
                     .min_w_0()
                     .h(px(36.0))
@@ -430,8 +456,11 @@ impl RenderOnce for SteppedSlider {
                         .size_full(),
                     ),
             )
-            .child(
+            .child(if let Some(editor) = &model.read(cx).editor {
+                editor.render(model.clone(), pal)
+            } else {
                 div()
+                    .id("slider-value")
                     .w(px(56.0))
                     .h(px(24.0))
                     .flex_shrink_0()
@@ -454,8 +483,18 @@ impl RenderOnce for SteppedSlider {
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
                     .text_color(if modified { pal.accent_fg } else { pal.text2 })
-                    .child(value_text),
-            )
+                    .when_some(percent_input_max.filter(|_| !disabled), |badge, max| {
+                        badge
+                            .cursor_text()
+                            .aria_label(label)
+                            .hover(|s| s.border_color(pal.accent))
+                            .on_click(move |_, window, cx| {
+                                model_edit.update(cx, |m, cx| m.begin_edit(max, window, cx));
+                            })
+                    })
+                    .child(value_text)
+                    .into_any_element()
+            })
             .child(
                 div()
                     .id("reset")
@@ -494,7 +533,19 @@ impl RenderOnce for SteppedSlider {
 
 #[cfg(test)]
 mod tests {
-    use super::{index, magnetic_pos, nearest};
+    use super::{index, magnetic_pos, nearest, position};
+
+    #[test]
+    fn typed_zoom_sits_between_the_neighboring_presets() {
+        let steps = crate::system::window_state::ShellSettings::ZOOM_STEPS;
+        assert_eq!(steps, &[80, 90, 100, 110, 125, 150]);
+        assert_eq!(position(steps, 200), position(steps, 150));
+        assert_eq!(position(steps, 95), 1.5);
+        assert_eq!(position(steps, 135), 4.4);
+        for (i, step) in steps.iter().enumerate() {
+            assert_eq!(position(steps, *step), i as f32);
+        }
+    }
 
     #[test]
     fn clamps_rounded_slider_positions() {
@@ -512,7 +563,7 @@ mod tests {
         assert_eq!(nearest(&steps, 16), 3);
         assert_eq!(nearest(&steps, 17), 3);
         assert_eq!(nearest(&[-50, -25, 0, 25, 50], 0), 2);
-        assert_eq!(nearest(&[80, 90, 100, 110, 120, 140, 160], 100), 2);
+        assert_eq!(nearest(&[80, 90, 100, 110, 125, 150], 100), 2);
     }
 
     #[test]

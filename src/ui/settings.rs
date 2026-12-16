@@ -2249,7 +2249,6 @@ impl SettingsModalView {
     ) -> AnyElement {
         let cur_lang = lang.code();
         let cur_theme = cfg.theme.clone();
-        let cur_font = cfg.font_size.clone();
         let cur_font_fam = cfg.font_family.clone();
 
         let st_th_dark = self.store.clone();
@@ -2258,9 +2257,6 @@ impl SettingsModalView {
         let st_wallpaper = self.store.clone();
         let st_lang_vi = self.store.clone();
         let st_lang_en = self.store.clone();
-        let st_fn_sm = self.store.clone();
-        let st_fn_md = self.store.clone();
-        let st_fn_lg = self.store.clone();
         let st_enter = self.store.clone();
         let st_noti = self.store.clone();
         let st_preview = self.store.clone();
@@ -2806,61 +2802,7 @@ impl SettingsModalView {
                     )
                     .child(dd_wrap)
             })
-            // 4. Cỡ chữ tin nhắn (Nhỏ / Vừa / Lớn)
-            .child(grouped_seg_row(
-                IconKind::Sliders,
-                t(lang, "Cỡ chữ tin nhắn", "Message font size"),
-                true,
-                pal,
-                None,
-                vec![
-                    seg_btn(
-                        "set-font-sm",
-                        None,
-                        t(lang, "Nhỏ", "Small"),
-                        cur_font == "sm" || cur_font == "small",
-                        pal,
-                        move |window, cx| {
-                            apply_shell_patch(
-                                &st_fn_sm,
-                                json!({ "font_size": "sm" }),
-                                Some(window),
-                                cx,
-                            );
-                        },
-                    ),
-                    seg_btn(
-                        "set-font-md",
-                        None,
-                        t(lang, "Vừa", "Medium"),
-                        cur_font == "md" || cur_font == "medium" || cur_font.is_empty(),
-                        pal,
-                        move |window, cx| {
-                            apply_shell_patch(
-                                &st_fn_md,
-                                json!({ "font_size": "md" }),
-                                Some(window),
-                                cx,
-                            );
-                        },
-                    ),
-                    seg_btn(
-                        "set-font-lg",
-                        None,
-                        t(lang, "Lớn", "Large"),
-                        cur_font == "lg" || cur_font == "large",
-                        pal,
-                        move |window, cx| {
-                            apply_shell_patch(
-                                &st_fn_lg,
-                                json!({ "font_size": "lg" }),
-                                Some(window),
-                                cx,
-                            );
-                        },
-                    ),
-                ],
-            ))
+            // 4. Tỷ lệ hiển thị
             .child(appearance_row(
                 IconKind::ZoomIn,
                 zoom_label,
@@ -2870,6 +2812,7 @@ impl SettingsModalView {
                     id: "set-ui-zoom".into(),
                     label: zoom_label,
                     inline: true,
+                    percent_input_max: Some(window_state::ShellSettings::MAX_ZOOM),
                     scale: Scale::Progressive,
                     steps: window_state::ShellSettings::ZOOM_STEPS,
                     value: cfg.ui_zoom,

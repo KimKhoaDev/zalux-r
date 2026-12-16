@@ -36,7 +36,7 @@ use crate::ui::media as m;
 use crate::ui::reaction::{render_heart_bursts, render_reaction_pills};
 use crate::ui::rich::{extract_first_url, render_link_preview_card, render_rich_card};
 use crate::ui::rows::Row;
-use crate::ui::theme::{Palette, hex, hexa, msg_font_px};
+use crate::ui::theme::{Palette, hex, hexa};
 
 mod chat_gif;
 
@@ -1617,7 +1617,6 @@ pub fn render_message_row(
                 select_mode,
                 is_selected,
                 flash_ts,
-                font_px,
                 thread_av,
                 thread_name,
                 member_index,
@@ -1632,7 +1631,6 @@ pub fn render_message_row(
                     s.select_mode,
                     s.selected_msgs.contains(idx),
                     s.flash_ts,
-                    msg_font_px(&s.shell_settings.font_size),
                     th.map(|t| t.avatar.clone()).unwrap_or_default(),
                     th.map(|t| t.name.clone()).unwrap_or_default(),
                     Arc::clone(&s.group_member_index),
@@ -1645,6 +1643,7 @@ pub fn render_message_row(
                 return div().into_any_element();
             };
 
+            let font_px = 14.0_f32;
             let chat_w = chat_pane_width(store, window, cx);
             let is_narrow_chat = chat_w < 560.0;
             let bubble_max_w = responsive_bubble_max_w(chat_w, *mine);

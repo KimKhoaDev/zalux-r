@@ -67,21 +67,25 @@ impl Zoom {
 
     fn percent(self, current: i16) -> i16 {
         let steps = ShellSettings::ZOOM_STEPS;
-        let Ok(index) = steps.binary_search(&current) else {
-            return ShellSettings::DEFAULT_ZOOM;
-        };
         match self {
-            Self::In => steps[(index + 1).min(steps.len() - 1)],
-            Self::Out => steps[index.saturating_sub(1)],
+            Self::In => steps
+                .iter()
+                .copied()
+                .find(|&p| p > current)
+                .unwrap_or(current),
+            Self::Out => steps
+                .iter()
+                .copied()
+                .rfind(|&p| p < current)
+                .unwrap_or(ShellSettings::MIN_ZOOM),
             Self::Reset => ShellSettings::DEFAULT_ZOOM,
         }
     }
 }
 
 pub fn set_percent(store: &Entity<AppStore>, percent: i16, cx: &mut App) {
-    if store.read(cx).shell_settings.ui_zoom == percent
-        || !ShellSettings::ZOOM_STEPS.contains(&percent)
-    {
+    let percent = percent.clamp(ShellSettings::MIN_ZOOM, ShellSettings::MAX_ZOOM);
+    if store.read(cx).shell_settings.ui_zoom == percent {
         return;
     }
     SystemManager::update_shell_settings(serde_json::json!({ "ui_zoom": percent }));
@@ -143,7 +147,16 @@ mod tests {
             assert_eq!(Zoom::In.percent(pair[0]), pair[1]);
             assert_eq!(Zoom::Out.percent(pair[1]), pair[0]);
         }
-        assert_eq!(Zoom::In.percent(160), 160);
+        for (custom, lower, upper) in [(95, 90, 100), (115, 110, 125), (135, 125, 150)] {
+            assert_eq!(Zoom::In.percent(custom), upper);
+            assert_eq!(Zoom::Out.percent(custom), lower);
+        }
+        assert_eq!(Zoom::In.percent(150), 150);
+        for custom in [151, 175, 200] {
+            assert_eq!(Zoom::In.percent(custom), custom);
+            assert_eq!(Zoom::Out.percent(custom), 150);
+            assert_eq!(Zoom::Reset.percent(custom), 100);
+        }
         assert_eq!(Zoom::Out.percent(80), 80);
         assert_eq!(Zoom::Reset.percent(140), 100);
     }

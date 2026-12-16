@@ -180,6 +180,7 @@ fn controls(
             scale,
             label,
             inline: false,
+            percent_input_max: None,
             steps,
             value,
             default,
