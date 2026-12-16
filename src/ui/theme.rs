@@ -464,6 +464,26 @@ fn oled_palette() -> Palette {
     }
 }
 
+/// Chỉ nội suy nền của hộp Thiết lập trong lúc xoay biểu tượng OLED.
+pub(super) fn transition_oled_surfaces(mut pal: Palette, level: f32) -> Palette {
+    let (slate, oled) = if pal.is_oled {
+        (dark_palette(), pal)
+    } else {
+        (pal, oled_palette())
+    };
+    let mix = |from: Hsla, to: Hsla| {
+        from.alpha(1.0)
+            .blend(to.alpha(level))
+            .alpha(from.a + (to.a - from.a) * level)
+    };
+    pal.glass = mix(slate.glass, oled.glass);
+    pal.control_track = mix(slate.control_track, oled.control_track);
+    pal.surface = mix(slate.surface, oled.surface);
+    pal.surface2 = mix(slate.surface2, oled.surface2);
+    pal.surface3 = mix(slate.surface3, oled.surface3);
+    pal
+}
+
 /// Bảng màu giao diện Sáng (Light Theme).
 pub fn light_palette() -> Palette {
     let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
