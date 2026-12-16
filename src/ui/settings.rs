@@ -587,6 +587,15 @@ fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, lev
         .into_any_element()
 }
 
+// Flip the picker above its button when zoom leaves too little room below.
+fn picker_overlay(popup: impl IntoElement, offset: Pixels, priority: usize) -> impl IntoElement {
+    let picker = gpui::anchored()
+        .anchor(gpui::Anchor::TopRight)
+        .offset(gpui::point(px(0.0), offset))
+        .child(popup);
+    gpui::deferred(div().absolute().top_0().right_0().child(picker)).with_priority(priority)
+}
+
 fn appearance_icon(kind: IconKind, pal: Palette) -> gpui::Div {
     div()
         .size(px(26.0))
@@ -2646,9 +2655,6 @@ impl SettingsModalView {
                     let popup = div()
                         .id("set-font-dd-popup")
                         .occlude()
-                        .absolute()
-                        .top(px(34.0))
-                        .right_0()
                         .w(dd_w)
                         .p(px(4.0))
                         .rounded(px(10.0))
@@ -2760,7 +2766,7 @@ impl SettingsModalView {
                                     .child(t(lang, "Thêm phông chữ…", "Add font…")),
                             ),
                     );
-                    dd_wrap = dd_wrap.child(gpui::deferred(popup).with_priority(72));
+                    dd_wrap = dd_wrap.child(picker_overlay(popup, px(34.0), 72));
                 }
 
                 div()
@@ -3193,13 +3199,7 @@ impl SettingsModalView {
                                         .child(t(lang, "Xong", "Done")),
                                 ),
                         );
-                    // Let GPUI flip the picker above the button when zoom limits the space below.
-                    let picker = gpui::anchored()
-                        .anchor(gpui::Anchor::TopRight)
-                        .offset(gpui::point(px(0.0), px(30.0)))
-                        .child(pop);
-                    let overlay = div().absolute().top_0().right_0().child(picker);
-                    hex_wrap = hex_wrap.child(gpui::deferred(overlay).with_priority(74));
+                    hex_wrap = hex_wrap.child(picker_overlay(pop, px(30.0), 74));
                 }
 
                 div()

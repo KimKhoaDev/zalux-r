@@ -1232,16 +1232,19 @@ mod tests {
         let dir = temp_dir("custom-font");
         let key = format!("custom:{}", "ab".repeat(32));
         let custom = ShellSettings::default()
-            .merged_with_patch(&serde_json::json!({ "font_family": key }));
+            .merged_with_patch(&serde_json::json!({ "font_family": key }))
+            .merged_with_patch(&serde_json::json!({ "ui_zoom": 175 }));
         save_shell_settings(&dir, &custom);
         let loaded = load_shell_settings(&dir);
         assert_eq!(loaded.font_family, key);
+        assert_eq!(loaded.ui_zoom, 175);
         let invalid = loaded.merged_with_patch(&serde_json::json!({ "font_family": "../font.ttf" }));
         assert_eq!(invalid.font_family, key);
         assert!(!valid_font_family("custom:../../font.ttf"));
         assert!(valid_font_family("custom"));
         let reset = loaded.merged_with_patch(&serde_json::json!({ "font_family": "system" }));
         assert_eq!(reset.font_family, "system");
+        assert_eq!(reset.ui_zoom, 175);
         fs::remove_dir_all(dir).unwrap();
     }
 
