@@ -1,6 +1,6 @@
 //! Hệ thống giao diện và bảng màu chủ đề cho Zalux (GPUI).
 //!
-//! Hỗ trợ đầy đủ 2 bảng màu **Obsidian Dark** và **Light**, chuyển đổi tức thì
+//! Hỗ trợ **Obsidian Dark**, **OLED Black** và **Light**, chuyển đổi tức thì
 //! cùng với đồng bộ `gpui_component::ThemeMode`.
 
 use std::borrow::Cow;
@@ -21,7 +21,13 @@ pub const NATIVE_UI_FONT_FAMILY: &str = ".AppleSystemUIFont";
 pub const NATIVE_UI_FONT_FAMILY: &str = "Inter";
 
 static SYSTEM_LIGHT_APPEARANCE: AtomicBool = AtomicBool::new(false);
-// 0 = unsynced, 1 = dark, 2 = light
+static OLED_DARK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_oled_dark(enabled: bool) {
+    OLED_DARK.store(enabled, Ordering::Relaxed);
+}
+
+// 0 = unsynced, 1 = dark, 2 = light, 3 = OLED
 static SYNCED_THEME_STATE: AtomicU8 = AtomicU8::new(0);
 // 0 = system (native), 1 = Inter, 2 = Be Vietnam Pro
 static ACTIVE_FONT_PREF: AtomicU8 = AtomicU8::new(0);
@@ -274,10 +280,12 @@ pub fn hexa(v: u32, a: f32) -> Hsla {
     c.into()
 }
 
-/// Bảng màu toàn cục Zalux (Obsidian Dark & Light).
+/// Bảng màu toàn cục Zalux.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub is_dark: bool,
+    pub is_oled: bool,
+    pub control_track: Hsla,
     pub bg: Hsla,
     pub bg2: Hsla,
     pub rail: Hsla,
@@ -373,6 +381,8 @@ pub fn dark_palette() -> Palette {
 
     Palette {
         is_dark: true,
+        is_oled: false,
+        control_track: hexa(0x080c14, 0.55),
         bg: hex(0x070a10),
         bg2: hex(0x0b0f17),
         rail: hex(0x07090f),
@@ -419,6 +429,61 @@ pub fn dark_palette() -> Palette {
     }
 }
 
+/// Nền chính tắt hẳn điểm ảnh OLED. Các lớp nổi và tin nhắn giữ độ tương phản riêng.
+fn oled_palette() -> Palette {
+    let dark = dark_palette();
+    let black = hex(0x000000);
+    Palette {
+        is_oled: true,
+        bg: black,
+        bg2: black,
+        rail: black,
+        chat_bg: black,
+        panel2: black,
+        glass: black,
+        control_track: black,
+        rail_fg: hex(0xa6a6ab),
+        rail_hover: hexa(0xffffff, 0.10),
+        rail_active: hexa(dark.accent_rgb, 0.24),
+        surface: hex(0x101011),
+        surface2: hex(0x1b1b1e),
+        surface3: hex(0x2b2b30),
+        pinned_bg: hex(0x101011),
+        composer_bg: hex(0x101011),
+        hover_subtle: hexa(0xffffff, 0.09),
+        border: hexa(0xffffff, 0.12),
+        border_strong: hexa(0xffffff, 0.23),
+        line_soft: hexa(0xffffff, 0.08),
+        text: hex(0xf2f2f4),
+        text2: hex(0xcdcdd2),
+        muted: hex(0xa3a3aa),
+        faint: hex(0x8a8a91),
+        mine: hex(mix_rgb(0x101114, dark.accent_rgb, 0.32)),
+        overlay: hexa(0x000000, 0.75),
+        ..dark
+    }
+}
+
+/// Chỉ nội suy nền của hộp Thiết lập trong lúc xoay biểu tượng OLED.
+pub(super) fn transition_oled_surfaces(mut pal: Palette, level: f32) -> Palette {
+    let (slate, oled) = if pal.is_oled {
+        (dark_palette(), pal)
+    } else {
+        (pal, oled_palette())
+    };
+    let mix = |from: Hsla, to: Hsla| {
+        from.alpha(1.0)
+            .blend(to.alpha(level))
+            .alpha(from.a + (to.a - from.a) * level)
+    };
+    pal.glass = mix(slate.glass, oled.glass);
+    pal.control_track = mix(slate.control_track, oled.control_track);
+    pal.surface = mix(slate.surface, oled.surface);
+    pal.surface2 = mix(slate.surface2, oled.surface2);
+    pal.surface3 = mix(slate.surface3, oled.surface3);
+    pal
+}
+
 /// Bảng màu giao diện Sáng (Light Theme).
 pub fn light_palette() -> Palette {
     let is_default = ACTIVE_PRIMARY_RGB.load(Ordering::Relaxed) == DEFAULT_PRIMARY_SENTINEL;
@@ -458,6 +523,8 @@ pub fn light_palette() -> Palette {
 
     Palette {
         is_dark: false,
+        is_oled: false,
+        control_track: hex(0xf4f4f2),
         bg: hex(0xf4f4f2),
         bg2: hex(0xffffff),
         rail: hex(rail_rgb),
@@ -508,6 +575,8 @@ pub fn light_palette() -> Palette {
 pub fn palette(theme: &str) -> Palette {
     if is_light_theme(theme) {
         light_palette()
+    } else if OLED_DARK.load(Ordering::Relaxed) {
+        oled_palette()
     } else {
         dark_palette()
     }
@@ -537,7 +606,7 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
     } else {
         ThemeMode::Dark
     };
-    let target_tag: u8 = if light { 2 } else { 1 };
+    let target_tag: u8 = if light { 2 } else if OLED_DARK.load(Ordering::Relaxed) { 3 } else { 1 };
     let mode_changed = cx
         .try_global::<Theme>()
         .map(|t| t.mode != target)
@@ -553,11 +622,7 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
             || SYNCED_PRIMARY_RGB.load(Ordering::Relaxed) != active_primary
             || Theme::global(cx).font_family.as_ref() != active_font)
     {
-        let pal = if light {
-            light_palette()
-        } else {
-            dark_palette()
-        };
+        let pal = palette(theme);
         Theme::update(cx, |th| {
             th.font_family = active_font.into();
             apply_component_palette(th, pal);
@@ -622,6 +687,19 @@ fn apply_component_palette(th: &mut Theme, pal: Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oled_uses_black_panels_and_distinct_message_surfaces() {
+        let pal = oled_palette();
+        assert!(pal.is_dark && pal.is_oled);
+        for bg in [pal.bg, pal.bg2, pal.rail, pal.chat_bg, pal.panel2, pal.glass] {
+            assert_eq!(bg, hex(0));
+        }
+        assert_ne!(pal.surface2, pal.chat_bg);
+        assert_ne!(pal.mine, pal.surface2);
+        assert_ne!(dark_palette().chat_bg, pal.chat_bg);
+        assert!(!palette("light").is_oled);
+    }
 
     #[test]
     fn palette_switches_dark_and_light() {

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -84,6 +84,7 @@ fn apply_shell_patch(
 ) {
     let next = SystemManager::update_shell_settings(patch);
     let theme_now = next.theme.clone();
+    crate::ui::theme::set_oled_dark(next.oled_dark);
     crate::ui::theme::set_ui_font_pref(&next.font_family);
     crate::ui::theme::set_primary_color(&next.primary_color);
     store.update(cx, |s, cx| {
@@ -459,7 +460,9 @@ fn seg_btn(
     };
     let mut btn = div()
         .id(id)
-        .flex_1()
+        // Chia phần dư sau khi đủ chỗ cho icon và nhãn dài như “Hệ thống”.
+        .when(opt_icon.is_some(), |d| d.flex_auto())
+        .when(opt_icon.is_none(), |d| d.flex_1())
         .min_w_0()
         .h(px(26.0))
         .px(px(7.0))
@@ -497,18 +500,98 @@ fn seg_btn(
     btn.child(label).into_any_element()
 }
 
+// Đảo chiều từ vị trí hiện tại nếu người dùng đổi chế độ liên tiếp.
+#[derive(Default)]
+struct ToggleMotion {
+    start: Option<Instant>,
+    from: f32,
+    target: f32,
+}
+
+impl ToggleMotion {
+    fn sample(&mut self, enabled: bool, now: Instant, duration_ms: f32) -> f32 {
+        let target = if enabled { 1.0 } else { 0.0 };
+        let Some(start) = self.start else {
+            self.start = Some(now);
+            self.from = target;
+            self.target = target;
+            return target;
+        };
+        let t = (now.duration_since(start).as_secs_f32() * 1000.0 / duration_ms).min(1.0);
+        let value = if t >= 1.0 {
+            self.target
+        } else {
+            self.from + (self.target - self.from) * gpui::ease_out_quint()(t)
+        };
+        if target != self.target {
+            self.from = value;
+            self.target = target;
+            self.start = Some(now);
+        }
+        value
+    }
+}
+
+fn oled_slot(store: Entity<AppStore>, lang: Lang, pal: Palette, reveal: f32, level: f32) -> AnyElement {
+    let tip = t(
+        lang,
+        "Đen thuần OLED · Dùng nền đen tuyệt đối khi giao diện tối",
+        "OLED black · Use a pure black background in dark mode",
+    );
+    let glyph = gpui::svg()
+        .path(crate::ui::icons::icon_path(IconKind::Contrast))
+        .size(px(14.5))
+        .text_color(pal.muted.blend(hex(0xffffff).opacity(level)))
+        .with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI * level)));
+    let button = div()
+        .id("set-oled-dark")
+        .size(px(26.0))
+        .flex_shrink_0()
+        .rounded(px(6.5))
+        .border_1()
+        .border_color(pal.accent_border.opacity(level))
+        .bg(pal.accent_soft.opacity(level))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(pal.is_dark, |d| {
+            d.cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .hover(move |s| {
+                    if pal.is_oled { s.border_color(pal.accent) } else { s.bg(pal.surface3) }
+                })
+                .active(|s| s.opacity(0.68))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    apply_shell_patch(&store, json!({ "oled_dark": !pal.is_oled }), Some(window), cx);
+                })
+        })
+        .child(glyph);
+
+    // 26 + 4 + 1 + 1 px. Bù cả gap 3px của thanh khi thu gọn.
+    div()
+        .w(px(32.0 * reveal))
+        .h(px(26.0))
+        .mr(px(-3.0 * (1.0 - reveal)))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .opacity(reveal)
+        .flex()
+        .items_center()
+        .child(button)
+        .child(div().flex_shrink_0().ml(px(4.0)).w(px(1.0)).h(px(14.0)).bg(pal.border_strong))
+        .into_any_element()
+}
+
 fn grouped_seg_row(
     kind: IconKind,
     title: &'static str,
     with_top_divider: bool,
     pal: Palette,
+    leading: Option<AnyElement>,
     options: Vec<AnyElement>,
 ) -> AnyElement {
-    let pill_bg = if pal.is_dark {
-        hexa(0x080c14, 0.55)
-    } else {
-        pal.surface2
-    };
+    let pill_bg = pal.control_track;
     let mut seg_wrap = div()
         .w(px(282.0))
         .flex_shrink_0()
@@ -519,7 +602,8 @@ fn grouped_seg_row(
         .rounded(px(9.0))
         .bg(pill_bg)
         .border_1()
-        .border_color(pal.border);
+        .border_color(pal.border)
+        .children(leading);
     for opt in options {
         seg_wrap = seg_wrap.child(opt);
     }
@@ -667,6 +751,8 @@ pub struct SettingsModalView {
     store: Entity<AppStore>,
     tab: SettingsTab,
     was_open: bool,
+    oled_reveal: ToggleMotion,
+    oled_switch: ToggleMotion,
     sound_sub: usize, // 0 = Nhạc chuông, 1 = Thông báo
     playing_file: Option<String>,
     playing_seq: u64,
@@ -794,6 +880,8 @@ impl SettingsModalView {
             store,
             tab: SettingsTab::General,
             was_open: false,
+            oled_reveal: ToggleMotion::default(),
+            oled_switch: ToggleMotion::default(),
             sound_sub: 0,
             playing_file: None,
             playing_seq: 0,
@@ -1254,11 +1342,7 @@ impl SettingsModalView {
         let cur_drop_col = cfg.sidebar_droplet_color.as_str();
         let cur_ttl = cfg.sidebar_bubble_ttl_ms;
 
-        let pill_bg = if pal.is_dark {
-            hexa(0x080c14, 0.55)
-        } else {
-            pal.surface2
-        };
+        let pill_bg = pal.control_track;
 
         let st_m_click = self.store.clone();
         let st_m_hover = self.store.clone();
@@ -2131,6 +2215,7 @@ impl SettingsModalView {
 
     fn render_general_tab(
         &self,
+        oled: Option<AnyElement>,
         lang: Lang,
         cfg: &window_state::ShellSettings,
         pal: Palette,
@@ -2172,6 +2257,7 @@ impl SettingsModalView {
                 t(lang, "Ngôn ngữ", "Language"),
                 false,
                 pal,
+                None,
                 vec![
                     seg_btn(
                         "set-lang-vi",
@@ -2217,6 +2303,7 @@ impl SettingsModalView {
                 t(lang, "Giao diện", "Theme"),
                 true,
                 pal,
+                oled,
                 vec![
                     seg_btn(
                         "set-theme-dark",
@@ -2476,11 +2563,7 @@ impl SettingsModalView {
                             .h(px(30.0))
                             .px(px(10.0))
                             .rounded(px(8.0))
-                            .bg(if pal.is_dark {
-                                hexa(0x080c14, 0.55)
-                            } else {
-                                pal.surface2
-                            })
+                            .bg(pal.control_track)
                             .border_1()
                             .border_color(if dd_open { pal.accent } else { pal.border })
                             .flex()
@@ -2664,6 +2747,7 @@ impl SettingsModalView {
                 t(lang, "Cỡ chữ tin nhắn", "Font size"),
                 true,
                 pal,
+                None,
                 vec![
                     seg_btn(
                         "set-font-sm",
@@ -3140,11 +3224,7 @@ impl SettingsModalView {
                 let st_sb_click = self.store.clone();
                 let st_sb_hover = self.store.clone();
                 let view_open_cfg = cx.entity().clone();
-                let pill_bg = if pal.is_dark {
-                    hexa(0x080c14, 0.55)
-                } else {
-                    pal.surface2
-                };
+                let pill_bg = pal.control_track;
                 div()
                     .w_full()
                     .border_t_1()
@@ -3792,11 +3872,7 @@ impl SettingsModalView {
                         .gap(px(3.0))
                         .p(px(3.0))
                         .rounded(px(9.0))
-                        .bg(if pal.is_dark {
-                            hexa(0x080c14, 0.55)
-                        } else {
-                            pal.surface2
-                        })
+                        .bg(pal.control_track)
                         .border_1()
                         .border_color(pal.border);
                     for minutes in INTERVALS {
@@ -5980,6 +6056,8 @@ impl Render for SettingsModalView {
             return div().into_any_element();
         }
         if !self.was_open {
+            self.oled_reveal = ToggleMotion::default();
+            self.oled_switch = ToggleMotion::default();
             self.was_open = true;
             if let Some(idx) = target_tab {
                 self.tab = SettingsTab::from_index(idx);
@@ -6024,7 +6102,16 @@ impl Render for SettingsModalView {
             });
         }
 
-        let pal = palette(&cfg.theme);
+        let mut pal = palette(&cfg.theme);
+        let now = Instant::now();
+        let reveal = self.oled_reveal.sample(pal.is_dark, now, 220.0);
+        let level = self.oled_switch.sample(cfg.oled_dark, now, 250.0);
+        if reveal != self.oled_reveal.target || level != self.oled_switch.target {
+            window.request_animation_frame();
+        }
+        if pal.is_dark && level != self.oled_switch.target {
+            pal = crate::ui::theme::transition_oled_surfaces(pal, level);
+        }
         let has_update_notice = update_state.has_update_notice();
         let update_ready = matches!(update_state.phase, UpdatePhase::ReadyToRestart { .. });
 
@@ -6096,10 +6183,10 @@ impl Render for SettingsModalView {
             );
 
         // Sleek 5-segment horizontal pill tab bar (`.za-tabs`)
-        let tabs_track_bg = if pal.is_dark {
+        let tabs_track_bg = if pal.is_dark && !pal.is_oled {
             hexa(0x080c14, 0.72)
         } else {
-            pal.surface2
+            pal.control_track
         };
         let mut tab_bar = div()
             .mx(px(16.0))
@@ -6191,7 +6278,11 @@ impl Render for SettingsModalView {
         }
 
         let body: AnyElement = match self.tab {
-            SettingsTab::General => self.render_general_tab(lang, &cfg, pal, cx),
+            SettingsTab::General => {
+                let oled = (reveal > 0.0)
+                    .then(|| oled_slot(self.store.clone(), lang, pal, reveal, level));
+                self.render_general_tab(oled, lang, &cfg, pal, cx)
+            }
             SettingsTab::Privacy => {
                 self.render_privacy_tab(lang, &cfg, hidden_pin_count, pal, cx)
             }
@@ -6678,4 +6769,25 @@ pub fn render_sync_modal(
         },
         card,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oled_motion_starts_at_rest_and_reverses_without_jumping() {
+        let mut motion = ToggleMotion::default();
+        let start = Instant::now();
+        assert_eq!(motion.sample(true, start, 220.0), 1.0);
+        assert_eq!(motion.sample(false, start, 220.0), 1.0);
+        let mid = start + Duration::from_millis(55);
+        let partial = motion.sample(false, mid, 220.0);
+        assert!(partial > 0.0 && partial < 1.0);
+        assert_eq!(motion.sample(true, mid, 220.0), partial);
+        let end = mid + Duration::from_millis(220);
+        assert_eq!(motion.sample(true, end, 220.0), 1.0);
+        motion.sample(false, end, 220.0);
+        assert_eq!(motion.sample(false, end + Duration::from_millis(220), 220.0), 0.0);
+    }
 }
