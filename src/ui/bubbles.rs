@@ -37,6 +37,8 @@ use crate::ui::rich::{extract_first_url, render_link_preview_card, render_rich_c
 use crate::ui::rows::Row;
 use crate::ui::theme::{Palette, hex, hexa, msg_font_px};
 
+mod chat_gif;
+
 // ---------------------------------------------------------------------------
 // Bộ nhớ đệm UI nhẹ (trạng thái mở rộng tin thu hồi, tra cứu file đĩa, poll fetch)
 // ---------------------------------------------------------------------------
@@ -3455,7 +3457,18 @@ fn render_media_bubble(
     let r_bot = if has_caption { px(0.0) } else { px(13.0) };
 
     let img_body: AnyElement = if let Some(arc_img) = loaded_img {
-        if is_doodle {
+        if is_gif && !is_video && arc_img.frame_count() > 1 {
+            chat_gif::ChatGif {
+                image: arc_img,
+                corners: gpui::Corners {
+                    top_left: r_top,
+                    top_right: r_top,
+                    bottom_left: r_bot,
+                    bottom_right: r_bot,
+                },
+            }
+            .into_any_element()
+        } else if is_doodle {
             // Hình vẽ tay (PNG nền trong suốt): lót nền giấy trắng + Contain để nét vẽ đen
             // luôn rõ nét ở Dark mode và không bị cắt mất mép nét vẽ.
             div()
