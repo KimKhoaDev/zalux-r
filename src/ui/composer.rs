@@ -2813,6 +2813,7 @@ impl Render for ComposerView {
 
         let is_focused = self.draft_input.focus_handle(cx).is_focused(window);
 
+        let st_comp_hov = self.store.clone();
         let mut root = div()
             .id("composer-wrap")
             .relative()
@@ -2824,7 +2825,11 @@ impl Render for ComposerView {
             .px(px(16.0))
             .pt(px(4.0))
             .pb(px(12.0))
-            .bg(pal.chat_bg)
+            .on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    crate::ui::bubbles::clear_msg_hover(&st_comp_hov, cx);
+                }
+            })
             .capture_key_down(cx.listener(Self::handle_capture_key_down))
             // Chặn trực tiếp GPUI actions của `Textarea` ở pha capture (giống `list_popup.rs`
             // trong `gpui-component`) để ↑/↓ đổi người, Tab/Enter chọn người mà KHÔNG gửi nhầm tin nhắn!
@@ -2923,6 +2928,8 @@ impl Render for ComposerView {
         let mut shell = div()
             .id("composer-shell")
             .w_full()
+            .occlude()
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
             .rounded(px(16.0))

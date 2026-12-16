@@ -1471,12 +1471,35 @@ fn responsive_bubble_max_w(chat_w: f32, mine: bool) -> f32 {
     }
 }
 
+thread_local! {
+    /// Mép trên (tọa độ Y cửa sổ) của khung Composer để không vẽ đè nút thả cảm xúc `rx-defer`
+    /// lên trên chatbox khi bong bóng tin nhắn bị cuộn chìm một phần phía sau chatbox.
+    static CHAT_COMPOSER_TOP_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
+    /// Ghi nhớ nhanh xem bong bóng đang hover có bị đáy che bởi Composer hay không.
+    static HOVER_RX_CLIPPED: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_chat_composer_top_y(y: f32) {
+    CHAT_COMPOSER_TOP_Y.with(|c| c.set(y));
+}
+
+/// Xoá ngay trạng thái hover tin nhắn (gọi khi người dùng cuộn danh sách hoặc rê chuột vào Composer).
+pub fn clear_msg_hover(store: &Entity<AppStore>, cx: &mut App) {
+    HOVER_RX_CLIPPED.with(|c| c.set(None));
+    store.update(cx, |s, cx| {
+        s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
+        if s.hovered_msg_idx.take().is_some() {
+            cx.notify();
+        }
+    });
+}
+
 /// Cập nhật trạng thái hover của hàng tin nhắn kèm độ trễ thoát 180ms để khi di chuột từ
 /// bong bóng sang thanh hành động nhanh hoặc nút thả tim góc dưới không bao giờ bị tắt đột ngột.
 fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &mut App) {
     if hovered {
         let need_notify = store.update(cx, |s, cx| {
-            if s.lightbox.is_some() {
+            if s.lightbox.is_some() || s.settings_open || s.sticker_open {
                 if s.hovered_msg_idx.take().is_some() {
                     cx.notify();
                 }
@@ -1484,6 +1507,7 @@ fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &m
             }
             s.hovered_msg_gen = s.hovered_msg_gen.wrapping_add(1);
             if s.hovered_msg_idx != Some(msg_idx) {
+                HOVER_RX_CLIPPED.with(|c| c.set(None));
                 s.hovered_msg_idx = Some(msg_idx);
                 cx.notify();
                 true
@@ -1504,6 +1528,7 @@ fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &m
                 .await;
             let _ = st.update(cx, |s, cx| {
                 if s.hovered_msg_gen == gen && s.hovered_msg_idx == Some(msg_idx) {
+                    HOVER_RX_CLIPPED.with(|c| c.set(None));
                     s.hovered_msg_idx = None;
                     cx.notify();
                 }
@@ -1623,7 +1648,10 @@ pub fn render_message_row(
             let inner_text_max_w = (bubble_max_w - 28.0).max(140.0);
             let is_row_hovered = {
                 let s = store.read(cx);
-                s.lightbox.is_none() && s.hovered_msg_idx == Some(*idx)
+                s.lightbox.is_none()
+                    && !s.settings_open
+                    && !s.sticker_open
+                    && s.hovered_msg_idx == Some(*idx)
             };
 
             let is_recalled = msg.kind == "recall" || msg.kind == "chat.undo";
@@ -2284,27 +2312,51 @@ pub fn render_message_row(
                             .child(pills),
                     );
                 } else {
-                    // Giữ nguyên vị trí thả tim góc dưới-phải quen thuộc (`bottom: -8px`, `right: 6px`),
-                    // bọc `gpui::deferred(...).with_priority(8)` để nút luôn vẽ đè sắc nét lên trên
-                    // bong bóng tiếp theo (không bị cắt nửa trên/dưới) và giữ hover ổn định khi rê xuống.
-                    let st_rx_hov = store.clone();
+                    // Kiểm tra vị trí thực tế của bong bóng đang hover: nếu góc dưới-phải nằm dưới
+                    // mép trên Composer (tin nhắn đang chìm sau chatbox) thì không vẽ `rx-defer`.
+                    let rx_clipped =
+                        HOVER_RX_CLIPPED.with(|c| c.get() == Some((msg_idx, true)));
                     bubble_anchor = bubble_anchor.child(
-                        gpui::deferred(
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!("rx-defer-{idx}"))))
-                                .absolute()
-                                .right(px(6.0))
-                                .bottom(px(-8.0))
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .on_hover(move |hovered, _, cx| {
-                                    set_msg_hover(&st_rx_hov, msg_idx, *hovered, cx);
-                                })
-                                .child(pills),
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
+                                let clipped = f32::from(bounds.bottom()) + 10.0 > top_y;
+                                let prev = HOVER_RX_CLIPPED.with(|c| c.get());
+                                if prev != Some((msg_idx, clipped)) {
+                                    HOVER_RX_CLIPPED.with(|c| c.set(Some((msg_idx, clipped))));
+                                    window.refresh();
+                                }
+                            },
                         )
-                        .with_priority(8),
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
                     );
+                    if !rx_clipped {
+                        // Giữ nguyên vị trí thả tim góc dưới-phải quen thuộc (`bottom: -8px`, `right: 6px`),
+                        // bọc `gpui::deferred(...).with_priority(8)` để nút luôn vẽ đè sắc nét lên trên
+                        // bong bóng tiếp theo (không bị cắt nửa trên/dưới) và giữ hover ổn định khi rê xuống.
+                        let st_rx_hov = store.clone();
+                        bubble_anchor = bubble_anchor.child(
+                            gpui::deferred(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!("rx-defer-{idx}"))))
+                                    .absolute()
+                                    .right(px(6.0))
+                                    .bottom(px(-8.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .on_hover(move |hovered, _, cx| {
+                                        set_msg_hover(&st_rx_hov, msg_idx, *hovered, cx);
+                                    })
+                                    .child(pills),
+                            )
+                            .with_priority(8),
+                        );
+                    }
                 }
             }
 
@@ -2420,7 +2472,11 @@ pub fn render_message_row(
                 .on_hover(move |hovered, _, cx| {
                     set_msg_hover(&st_row_hov, msg_idx, *hovered, cx);
                 })
-                .on_mouse_move(move |_, _, cx| {
+                .on_mouse_move(move |ev, _, cx| {
+                    let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
+                    if f32::from(ev.position.y) >= top_y - 2.0 {
+                        return;
+                    }
                     if st_row_mm.read(cx).hovered_msg_idx != Some(msg_idx) {
                         set_msg_hover(&st_row_mm, msg_idx, true, cx);
                     }
