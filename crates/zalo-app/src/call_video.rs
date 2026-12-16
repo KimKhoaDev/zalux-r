@@ -1116,13 +1116,15 @@ pub(crate) fn ffmpeg_mjpeg_decode_args(hevc: bool, max_dim: u32) -> Vec<String> 
     if max_dim > 0 {
         args.push("-vf".into());
         args.push(format!(
-            "setpts=N,scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease,format=yuvj420p"
+            "setpts=N/(25*TB),scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease,format=yuvj420p"
         ));
     } else {
         args.push("-vf".into());
-        args.push("setpts=N,format=yuvj420p".into());
+        args.push("setpts=N/(25*TB),format=yuvj420p".into());
     }
     args.extend([
+        "-enc_time_base".into(),
+        "1/1000".into(),
         "-strict".into(),
         "-1".into(),
         "-f".into(),
@@ -2069,16 +2071,23 @@ mod tests {
         assert!(h264.windows(2).any(|w| w == ["-f", "h264"]));
         assert!(h264.windows(2).any(|w| w == ["-strict", "-1"]));
         assert!(h264.windows(2).any(|w| w == ["-fps_mode", "vfr"]));
+        assert!(h264.windows(2).any(|w| w == ["-enc_time_base", "1/1000"]));
         assert!(h264.windows(2).any(|w| w == ["-flush_packets", "1"]));
-        assert!(h264.iter().any(|a| a.contains("setpts=N") && a.contains("yuvj420p")));
+        assert!(h264
+            .iter()
+            .any(|a| a.contains("setpts=N/(25*TB)") && a.contains("yuvj420p")));
         assert!(!h264.iter().any(|a| a == "nobuffer"));
 
         let h264_unscaled = ffmpeg_mjpeg_decode_args(false, 0);
-        assert!(h264_unscaled.iter().any(|a| a == "setpts=N,format=yuvj420p"));
+        assert!(h264_unscaled
+            .iter()
+            .any(|a| a == "setpts=N/(25*TB),format=yuvj420p"));
 
         let hevc = ffmpeg_mjpeg_decode_args(true, 960);
         assert!(hevc.windows(2).any(|w| w == ["-f", "hevc"]));
-        assert!(hevc.iter().any(|a| a.contains("setpts=N") && a.contains("min(960,iw)")));
+        assert!(hevc
+            .iter()
+            .any(|a| a.contains("setpts=N/(25*TB)") && a.contains("min(960,iw)")));
     }
 
     #[test]

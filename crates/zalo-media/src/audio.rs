@@ -519,6 +519,19 @@ fn find_cpal_output_device(name: &str) -> Option<cpal::Device> {
     host.default_output_device()
 }
 
+/// Lỗi non-fatal từ `cpal` (vd WASAPI `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` -> `Xrun`,
+/// `DeviceChanged` tự chuyển route, `RealtimeDenied`): stream vẫn sống và tiếp tục đẩy mẫu,
+/// tuyệt đối không huỷ/mở lại thiết bị (tránh vòng lặp reopen 200ms/khung trên Windows).
+#[allow(dead_code)]
+fn is_non_fatal_cpal_stream_error(err: &cpal::Error) -> bool {
+    matches!(
+        err.kind(),
+        cpal::ErrorKind::Xrun
+            | cpal::ErrorKind::DeviceChanged
+            | cpal::ErrorKind::RealtimeDenied
+    )
+}
+
 #[allow(dead_code)]
 fn build_input_for_sample<T>(
     device: &cpal::Device,
@@ -546,6 +559,9 @@ where
             });
         },
         move |err: cpal::Error| {
+            if is_non_fatal_cpal_stream_error(&err) {
+                return;
+            }
             eprintln!("[audio] cpal input stream error: {err}");
             alive_err.store(false, Ordering::Relaxed);
         },
@@ -578,6 +594,9 @@ where
             }
         },
         move |err: cpal::Error| {
+            if is_non_fatal_cpal_stream_error(&err) {
+                return;
+            }
             eprintln!("[audio] cpal output stream error: {err}");
             alive_err.store(false, Ordering::Relaxed);
         },
@@ -2425,5 +2444,24 @@ mod tests {
             assert_eq!(f.len(), FRAME_SAMPLES);
             assert!(frame_rms(f) > 5_000, "phải giữ nguyên năng lượng sóng sin 440Hz");
         }
+    }
+
+    #[test]
+    fn cpal_non_fatal_stream_errors_do_not_teardown_stream() {
+        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+            cpal::ErrorKind::Xrun
+        )));
+        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+            cpal::ErrorKind::DeviceChanged
+        )));
+        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+            cpal::ErrorKind::RealtimeDenied
+        )));
+        assert!(!is_non_fatal_cpal_stream_error(&cpal::Error::from(
+            cpal::ErrorKind::DeviceNotAvailable
+        )));
+        assert!(!is_non_fatal_cpal_stream_error(&cpal::Error::from(
+            cpal::ErrorKind::StreamInvalidated
+        )));
     }
 }
