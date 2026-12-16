@@ -442,7 +442,8 @@ pub fn split_mentions(
     let mut out = Vec::new();
     let mut plain_start = 0usize;
     let mut scan = 0usize;
-    while let Some(rel) = text[scan..].find('@') {
+    let plain = crate::message_code::prose(text);
+    while let Some(rel) = plain[scan..].find('@') {
         let at_idx = scan + rel;
         if !is_mention_boundary_before(text, at_idx) {
             scan = at_idx + 1;

@@ -39,6 +39,9 @@ use crate::ui::rows::Row;
 use crate::ui::theme::{Palette, hex, hexa};
 
 mod chat_gif;
+mod copy_code;
+
+use copy_code::Codes;
 
 // ---------------------------------------------------------------------------
 // Bộ nhớ đệm UI nhẹ (trạng thái mở rộng tin thu hồi, tra cứu file đĩa, poll fetch)
@@ -3131,6 +3134,12 @@ fn render_bubble_body(
         }
     }
 
+    if let Some(blocks) = copy_code::blocks(
+        store, &msg.text, &msg.mentions, member_index, font_px, inner_text_max_w, pal, idx, cx,
+    ) {
+        return blocks;
+    }
+
     // 7. ZStyle / RTF Document (`m.rtf`)
     if let Some(doc) = msg.rtf.as_ref().filter(|d| d.is_renderable()) {
         return render_rtf_document(store, doc, font_px, inner_text_max_w, pal, lang, idx, cx);
@@ -3175,9 +3184,10 @@ fn render_bubble_body(
         cx,
     ));
 
-    if let Some(bank) = parse_bank_syntax(&text) {
+    let plain = crate::message_code::prose(&text);
+    if let Some(bank) = parse_bank_syntax(&plain) {
         col = col.child(render_bank_card(store, &bank, pal, lang, cx));
-    } else if let Some(first_url) = extract_first_url(&text) {
+    } else if let Some(first_url) = extract_first_url(&plain) {
         col = col.child(render_link_preview_card(
             store,
             &first_url,
@@ -6655,17 +6665,24 @@ fn push_rtf_run_into_row(
 ) -> gpui::Div {
     let line_h = px((fsz * 1.38).round());
     let emoji_px = (fsz * 1.24).round().clamp(16.0, 26.0);
-    for part in api::tokenize_emoji(&run.text) {
+    for part in copy_code::emoji(&run.text) {
         match part {
             api::EmojiPart::Emoji { pos } => {
                 row = row.child(render_async_emoji_sprite(store, &pos, emoji_px, pal, cx));
                 *tok_idx += 1;
             }
             api::EmojiPart::Text(seg) => {
-                for piece in split_urls(&seg) {
+                for piece in copy_code::urls(&seg) {
                     match piece {
                         TextLinkPart::Plain(plain) => {
                             if plain.is_empty() {
+                                continue;
+                            }
+                            if let Some(el) = copy_code::inline(
+                                store, plain, fsz, line_h, fg, seed, line_idx, *tok_idx, cx,
+                            ) {
+                                row = row.child(el);
+                                *tok_idx += 1;
                                 continue;
                             }
                             for chunk in plain.split_inclusive(' ') {
@@ -6756,7 +6773,7 @@ fn push_rtf_run_into_row(
 
 /// Mã hoá 1 `RtfRun` thành đoạn HTML an toàn (`<b>`, `<i>`, `<u>`, `<s>`, `<a href="...">`)
 /// để dựng bằng `TextView::html(...).selectable(true)` (bôi đen & `Ctrl+C` được).
-fn append_rtf_run_html(html: &mut String, run: &zalo_app::rtf::RtfRun) {
+fn append_rtf_run_html(html: &mut String, run: &zalo_app::rtf::RtfRun, codes: &mut Codes) {
     if run.bold {
         html.push_str("<b>");
     }
@@ -6769,9 +6786,9 @@ fn append_rtf_run_html(html: &mut String, run: &zalo_app::rtf::RtfRun) {
     if run.strike {
         html.push_str("<s>");
     }
-    for piece in split_urls(&run.text) {
+    for piece in copy_code::urls(&run.text) {
         match piece {
-            TextLinkPart::Plain(p) => html.push_str(&escape_html_plain(p)),
+            TextLinkPart::Plain(p) => codes.append(html, p),
             TextLinkPart::Url(u) => {
                 html.push_str("<a href=\"");
                 html.push_str(&escape_html_attr(u));
@@ -6920,8 +6937,9 @@ fn render_rtf_document(
         if uniform_line {
             let mut html = String::with_capacity(128);
             let mut plain_acc = String::new();
+            let mut codes = Codes::new(store, cx);
             for run in &line.runs {
-                append_rtf_run_html(&mut html, run);
+                append_rtf_run_html(&mut html, run, &mut codes);
                 plain_acc.push_str(&run.text);
             }
             let marker_el: Option<(AnyElement, f32)> = match line.list {
@@ -6969,17 +6987,11 @@ fn render_rtf_document(
                 .max_w(px(avail_w))
                 .min_w(px(0.0))
                 .child(
-                    TextView::html(tv_id, html)
+                    codes.bind(TextView::html(tv_id, html), store, None, cx)
                         .selectable(true)
                         .text_size(px(first_fsz))
                         .line_height(line_h)
-                        .text_color(first_fg)
-                        .on_link_click(|href, _ev, _win, _cx| {
-                            let target = href.as_ref();
-                            if target.starts_with("http://") || target.starts_with("https://") {
-                                crate::app::open_external(target);
-                            }
-                        }),
+                        .text_color(first_fg),
                 );
             if let Some((marker, _)) = marker_el {
                 wrap = wrap.child(
@@ -7056,7 +7068,8 @@ fn render_rtf_document(
                 .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
             if !run_has_emoji && run_bg.is_none() && !run.text.is_empty() {
                 let mut html = String::with_capacity(run.text.len() + 16);
-                append_rtf_run_html(&mut html, run);
+                let mut codes = Codes::new(store, cx);
+                append_rtf_run_html(&mut html, run, &mut codes);
                 let fit_w = estimate_inline_run_px(&run.text, fsz, line_max_w);
                 let line_h = px((fsz * 1.38).round());
                 let tv_id = ElementId::Name(SharedString::from(format!(
@@ -7068,19 +7081,11 @@ fn render_rtf_document(
                         .max_w_full()
                         .min_w(px(0.0))
                         .child(
-                            TextView::html(tv_id, html)
+                            codes.bind(TextView::html(tv_id, html), store, None, cx)
                                 .selectable(true)
                                 .text_size(px(fsz))
                                 .line_height(line_h)
-                                .text_color(fg)
-                                .on_link_click(|href, _ev, _win, _cx| {
-                                    let target = href.as_ref();
-                                    if target.starts_with("http://")
-                                        || target.starts_with("https://")
-                                    {
-                                        crate::app::open_external(target);
-                                    }
-                                }),
+                                .text_color(fg),
                         ),
                 );
                 continue;
@@ -7146,6 +7151,11 @@ fn render_async_emoji_sprite(
 /// (cho phép rê chuột bôi đen & `Ctrl+C` copy trực tiếp từng đoạn trong bong bóng chat).
 fn escape_html_plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
+    append_escaped_html(&mut out, s);
+    out
+}
+
+fn append_escaped_html(out: &mut String, s: &str) {
     for ch in s.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -7154,7 +7164,6 @@ fn escape_html_plain(s: &str) -> String {
             _ => out.push(ch),
         }
     }
-    out
 }
 
 fn escape_html_attr(s: &str) -> String {
@@ -7178,6 +7187,7 @@ fn escape_html_attr(s: &str) -> String {
 fn build_mention_rich_html(
     segs: &[MentionSegment],
     member_index: &api::GroupMemberIndex,
+    codes: &mut Codes,
 ) -> (String, std::collections::HashMap<String, api::GroupMember>) {
     let mut html = String::with_capacity(256);
     let mut mention_targets = std::collections::HashMap::new();
@@ -7188,9 +7198,9 @@ fn build_mention_rich_html(
                     if li > 0 {
                         html.push_str("<br>");
                     }
-                    for piece in split_urls(line) {
+                    for piece in copy_code::urls(line) {
                         match piece {
-                            TextLinkPart::Plain(p) => html.push_str(&escape_html_plain(p)),
+                            TextLinkPart::Plain(p) => codes.append(&mut html, p),
                             TextLinkPart::Url(u) => {
                                 html.push_str("<a href=\"");
                                 html.push_str(&escape_html_attr(u));
@@ -7292,7 +7302,10 @@ fn estimate_inline_run_px(text: &str, font_px: f32, max_w: f32) -> f32 {
 }
 
 /// Dựng 1 dòng văn bản thường hỗ trợ bôi đen chọn chữ bằng chuột + `Ctrl+C`.
+#[allow(clippy::too_many_arguments)]
 fn render_selectable_plain_line(
+    store: &Entity<AppStore>,
+    cx: &App,
     id: ElementId,
     line: &str,
     font_px: f32,
@@ -7300,15 +7313,22 @@ fn render_selectable_plain_line(
     line_h: gpui::Pixels,
     color: Hsla,
 ) -> AnyElement {
-    let escaped = escape_html_plain(line);
+    let mut codes = Codes::new(store, cx);
+    let mut html = String::with_capacity(line.len());
+    codes.append(&mut html, line);
+    let view = TextView::html(id, html);
+    let view = if codes.is_empty() {
+        view
+    } else {
+        codes.bind(view, store, None, cx)
+    };
     let fit_w = estimate_plain_line_px(line, font_px, max_inner_w);
     div()
         .w(px(fit_w))
         .max_w_full()
         .min_w(px(0.0))
         .child(
-            TextView::html(id, escaped)
-                .selectable(true)
+            view.selectable(true)
                 .text_size(px(font_px))
                 .line_height(line_h)
                 .text_color(color),
@@ -7332,7 +7352,7 @@ fn push_inline_parts_into_row(
     tok_idx: &mut usize,
     cx: &mut App,
 ) -> gpui::Div {
-    let emoji_parts = api::tokenize_emoji(text_seg);
+    let emoji_parts = copy_code::emoji(text_seg);
     for part in emoji_parts {
         match part {
             api::EmojiPart::Emoji { pos } => {
@@ -7340,10 +7360,17 @@ fn push_inline_parts_into_row(
                 *tok_idx += 1;
             }
             api::EmojiPart::Text(seg) => {
-                for piece in split_urls(&seg) {
+                for piece in copy_code::urls(&seg) {
                     match piece {
                         TextLinkPart::Plain(plain) => {
                             if !plain.is_empty() {
+                                if let Some(el) = copy_code::inline(
+                                    store, plain, font_px, line_h, color, seed, line_idx, *tok_idx, cx,
+                                ) {
+                                    row = row.child(el);
+                                    *tok_idx += 1;
+                                    continue;
+                                }
                                 // Gộp nhiều khoảng trắng ASCII liên tiếp thành 1 dấu cách giống trình duyệt
                                 // (`white-space: normal` trên chat.zalo.me) để tránh dãn cách chữ kỳ lạ quanh `@mention`.
                                 let mut collapsed = String::with_capacity(plain.len());
@@ -7468,16 +7495,17 @@ fn render_bubble_rich_text(
             continue;
         }
 
-        let emoji_parts = api::tokenize_emoji(line);
+        let plain = crate::message_code::prose(line);
+        let emoji_parts = api::tokenize_emoji(&plain);
         let has_emoji = emoji_parts
             .iter()
             .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
-        let has_url = line.contains("http://") || line.contains("https://");
+        let has_url = plain.contains("http://") || plain.contains("https://");
 
         if !has_emoji && !has_url {
             let line_id = ElementId::Name(SharedString::from(format!("bub-sel-{seed:x}-{line_idx}")));
             col = col.child(render_selectable_plain_line(
-                line_id, line, font_px, max_inner_w, line_h, color,
+                store, cx, line_id, line, font_px, max_inner_w, line_h, color,
             ));
             continue;
         }
@@ -7620,11 +7648,12 @@ fn render_mention_rich_text(
     // render trọn gói qua `TextView::html(...).selectable(true)` để bôi đen & `Ctrl+C` được bất kỳ
     // đoạn văn bản nào trong tin nhắn (kể cả trên cùng dòng với `@tag` và xuyên nhiều dòng),
     // đồng thời bấm `@tag` vẫn mở thẻ thành viên và bấm URL vẫn mở trình duyệt ngoài.
-    let has_inline_emoji = api::tokenize_emoji(text)
+    let has_inline_emoji = api::tokenize_emoji(&crate::message_code::prose(text))
         .iter()
         .any(|p| matches!(p, api::EmojiPart::Emoji { .. }));
     if !has_inline_emoji {
-        let (html, mention_targets) = build_mention_rich_html(&segs, member_index);
+        let mut codes = Codes::new(store, cx);
+        let (html, mention_targets) = build_mention_rich_html(&segs, member_index, &mut codes);
         let display_text: String = segs
             .iter()
             .map(|seg| match seg {
@@ -7636,26 +7665,17 @@ fn render_mention_rich_text(
             .split('\n')
             .map(|line| estimate_plain_line_px(line, font_px, max_inner_w))
             .fold(44.0f32, f32::max);
-        let st_click = store.clone();
         let tv_id = ElementId::Name(SharedString::from(format!("mtn-tv-{msg_idx}-{seed:x}")));
         return div()
             .w(px(fit_w))
             .max_w(px(max_inner_w))
             .min_w(px(0.0))
             .child(
-                TextView::html(tv_id, html)
+                codes.bind(TextView::html(tv_id, html), store, Some(mention_targets), cx)
                     .selectable(true)
                     .text_size(px(font_px))
                     .line_height(line_h)
-                    .text_color(color)
-                    .on_link_click(move |href, _ev, _win, cx| {
-                        let target = href.as_ref();
-                        if let Some(member) = mention_targets.get(target) {
-                            social_actions::open_person_card(st_click.clone(), member.clone(), cx);
-                        } else if target.starts_with("http://") || target.starts_with("https://") {
-                            crate::app::open_external(target);
-                        }
-                    }),
+                    .text_color(color),
             )
             .into_any_element();
     }
@@ -7720,7 +7740,7 @@ fn render_mention_rich_text(
                                 "mtn-sel-{seed:x}-{si}-{pi}"
                             )));
                             col = col.child(render_selectable_plain_line(
-                                lid, piece, font_px, max_inner_w, line_h, color,
+                                store, cx, lid, piece, font_px, max_inner_w, line_h, color,
                             ));
                             cur_has_content = false;
                             prev_line_emitted = true;
@@ -7915,7 +7935,7 @@ mod tests {
                 is_all: true,
             },
         ];
-        let (html, targets) = build_mention_rich_html(&segs, &api::GroupMemberIndex::default());
+        let (html, targets) = build_mention_rich_html(&segs, &api::GroupMemberIndex::default(), &mut Codes::default());
         assert!(html.contains("<a href=\"zalux-mention://1001\"><b>@Nguyễn An</b></a>"));
         assert!(html.contains("&lt;link&gt;"));
         assert!(html.contains("<a href=\"https://example.com/a?x=1&amp;y=2\">https://example.com/a?x=1&amp;y=2</a>"));
@@ -8124,7 +8144,7 @@ mod tests {
             font_size: None,
         };
         let mut html = String::new();
-        append_rtf_run_html(&mut html, &run);
+        append_rtf_run_html(&mut html, &run, &mut Codes::default());
         assert!(html.starts_with("<b><i>"));
         assert!(html.ends_with("</i></b>"));
         assert!(html.contains("&lt;link&gt;"));
