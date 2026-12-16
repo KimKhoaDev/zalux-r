@@ -16,11 +16,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
+use crate::ui::zoom::{logical, px};
 use gpui::{
     AnimationExt as _, AnyElement, App, Context, ElementId, Entity, ExternalPaths, Focusable,
     FollowMode, FontWeight, ImageSource, ListAlignment, ListOffset, ListScrollEvent, ListState,
     MouseButton, ObjectFit, Render, SharedString, Subscription, Window, canvas, div, img, list,
-    px,
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -261,6 +261,7 @@ impl ChatPaneView {
                 }
                 cx.notify();
             }
+            AppEvent::ZoomChanged => this.list_state.remeasure(),
             AppEvent::StateChanged => {
                 cx.notify();
             }
@@ -1061,10 +1062,8 @@ impl ChatPaneView {
                             |_, _, _| (),
                             move |bounds, _, _window, cx| {
                                 // Ghi nhận mép trên của khung chatbox để ẩn `rx-defer` khi bong bóng trôi vào sau chatbox.
-                                crate::ui::bubbles::set_chat_composer_top_y(f32::from(
-                                    bounds.top(),
-                                ));
-                                let h = f32::from(bounds.size.height);
+                                crate::ui::bubbles::set_chat_composer_top_y(logical(bounds.top()));
+                                let h = logical(bounds.size.height);
                                 if h > 20.0 && (h - composer_h_cell.get()).abs() > 1.5 {
                                     composer_h_cell.set(h);
                                     let weak = weak_measure.clone();
@@ -1837,8 +1836,8 @@ impl ChatPaneView {
             })
             .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
                 cx.stop_propagation();
-                let x = f32::from(ev.position.x) as f64;
-                let y = f32::from(ev.position.y) as f64;
+                let x = logical(ev.position.x) as f64;
+                let y = logical(ev.position.y) as f64;
                 st_ctx.update(cx, |s, cx| {
                     s.close_popovers();
                     s.side_ctx = Some(SideCtxMenu {

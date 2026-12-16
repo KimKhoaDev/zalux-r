@@ -1,7 +1,7 @@
 //! Cùng một lớp nền cho khung tin nhắn, bản xem trước và bộ chọn hình nền dùng chung.
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, AnyElement, App, Div, Entity, FontWeight, Image, ImageFormat, ObjectFit,
+    div, img, AnyElement, App, Div, Entity, FontWeight, Image, ImageFormat, ObjectFit,
 };
 use gpui_component::tooltip::Tooltip;
 use std::rc::Rc;
@@ -11,6 +11,7 @@ use super::common::{action_btn, modal_backdrop, modal_header};
 use super::icons::{icon, IconKind};
 use super::stepped_slider::{Scale, SteppedSlider};
 use super::theme::{hexa, Palette};
+use super::zoom::px;
 use crate::app::wallpaper::{self, Change, Effects, Picture, Preset};
 use crate::app::AppStore;
 use crate::i18n::{t, Lang};
@@ -178,6 +179,8 @@ fn controls(
             id: id.into(),
             scale,
             label,
+            inline: false,
+            percent_input_max: None,
             steps,
             value,
             default,

@@ -1,7 +1,8 @@
 //! Vẽ dải thanh kéo phân nấc Flat 2.5D Filleted (không kẻ viền giữa các nấc đã đi qua).
 use super::super::theme::{hexa, Palette};
+use crate::ui::zoom::{logical, px};
 use gpui::{
-    linear_color_stop, linear_gradient, point, px, Bounds, Path, PathBuilder, Pixels, Window,
+    linear_color_stop, linear_gradient, point, Bounds, Path, PathBuilder, Pixels, Window,
 };
 
 pub(super) const TRACK_PAD_X: f32 = 12.0;
@@ -62,23 +63,23 @@ impl Track {
     }
 
     pub(super) fn x_for_pos(bounds: Bounds<Pixels>, last: usize, pos: f32) -> f32 {
-        let width = f32::from(bounds.size.width);
+        let width = logical(bounds.size.width);
         let span = (width - TRACK_PAD_X * 2.0).max(1.0);
-        f32::from(bounds.left()) + TRACK_PAD_X + (pos / last.max(1) as f32) * span
+        logical(bounds.left()) + TRACK_PAD_X + (pos / last.max(1) as f32) * span
     }
 
     pub(super) fn paint(self, bounds: Bounds<Pixels>, pal: Palette, window: &mut Window) {
         if self.last == 0 {
             return;
         }
-        let span = (f32::from(bounds.size.width) - TRACK_PAD_X * 2.0).max(1.0);
+        let span = (logical(bounds.size.width) - TRACK_PAD_X * 2.0).max(1.0);
         let spacing = span / self.last as f32;
         if spacing <= 0.0 {
             return;
         }
         let scale_k = (spacing / 22.0).min(1.0);
-        let x_at = |t: f32| f32::from(bounds.left()) + TRACK_PAD_X + t * spacing;
-        let cy = f32::from(bounds.center().y);
+        let x_at = |t: f32| logical(bounds.left()) + TRACK_PAD_X + t * spacing;
+        let cy = logical(bounds.center().y);
 
         // 1. Dải nền (chưa tô): đường thẳng + các nấc tròn thực + cung nối lõm nhỏ 2.6px.
         let track_stations: Vec<(f32, f32)> = (0..=self.last)

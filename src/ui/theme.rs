@@ -594,16 +594,6 @@ pub fn palette(theme: &str) -> Palette {
     }
 }
 
-/// Cỡ chữ tin nhắn (px) theo `shell_settings.font_size` (`"small"` | `"medium"` | `"large"`).
-#[inline]
-pub fn msg_font_px(size: &str) -> f32 {
-    match size.trim().to_ascii_lowercase().as_str() {
-        "sm" | "small" => 13.0,
-        "lg" | "large" => 16.0,
-        _ => 14.0,
-    }
-}
-
 /// Đồng bộ chế độ sáng/tối của `gpui_component::Theme` khớp với `shell_settings.theme`.
 ///
 /// An toàn để gọi nhiều lần: chỉ gọi `Theme::change` khi `mode` thực sự thay đổi
@@ -632,11 +622,14 @@ pub fn sync_gpui_component_theme(theme: &str, window: Option<&mut Window>, cx: &
         && (mode_changed
             || SYNCED_THEME_STATE.load(Ordering::Relaxed) != target_tag
             || SYNCED_PRIMARY_RGB.load(Ordering::Relaxed) != active_primary
-            || Theme::global(cx).font_family != active_font)
+            || Theme::global(cx).font_family != active_font
+            || Theme::global(cx).font_size != super::zoom::px(16.0))
     {
         let pal = palette(theme);
         Theme::update(cx, |th| {
             th.font_family = active_font;
+            th.font_size = super::zoom::px(16.0);
+            th.mono_font_size = super::zoom::px(13.0);
             apply_component_palette(th, pal);
         });
         SYNCED_THEME_STATE.store(target_tag, Ordering::Relaxed);
@@ -722,14 +715,6 @@ mod tests {
         assert_ne!(d.bg, l.bg);
         assert_ne!(d.chat_bg, l.chat_bg);
         assert_ne!(d.mine, l.mine);
-    }
-
-    #[test]
-    fn msg_font_px_maps_sizes() {
-        assert_eq!(msg_font_px("small"), 13.0);
-        assert_eq!(msg_font_px("medium"), 14.0);
-        assert_eq!(msg_font_px("large"), 16.0);
-        assert_eq!(msg_font_px(""), 14.0);
     }
 
     #[test]
