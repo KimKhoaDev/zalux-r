@@ -9281,6 +9281,7 @@ dependencies = [
  "keyring",
  "libc",
  "md5",
+ "qrcodegen",
  "reqwest",
  "rusqlite",
  "serde",
