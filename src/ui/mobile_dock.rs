@@ -1,8 +1,8 @@
 //! Thanh điều hướng viên nang nổi (Floating Morphing Capsule Dock) cho chế độ cửa sổ hẹp (< 900px).
 //!
 //! Tuân thủ đúng thông số thiết kế đã chốt:
-//! `bottom=6px, marginX=16px, padX=8px, height=45px, archH=4.5px, archW=34px, flat=2.6,
-//!  icon=20px, badgeX=+11px, badgeY=3.5px, glow=32%`
+//! `bottom=12px, marginX=16px, padX=10px, height=54px, archH=5.5px, archW=40px, flat=2.6,
+//!  icon=23px, badgeX=+12.5px, badgeY=4.5px, glow=32%`
 //!
 //! Toàn bộ vật lý lò xo trượt pill + vòm notch + phản lực đẩy mép trái/phải chạy mượt trên
 //! `window.request_animation_frame` và tự dừng về 0% CPU ngay khi ổn định.
@@ -557,7 +557,8 @@ impl MobileDockView {
     }
 
     /// Xử lý tín hiệu cuộn dọc trên danh sách mobile (`dy < 0`: cuộn xuống xem tin cũ → ẩn dock; `dy > 0`: cuộn lên → hiện dock).
-    pub fn handle_list_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
+    /// Khi `can_hide == false` (danh sách trống/ngắn không có thanh cuộn), chỉ cho phép cuộn lên để hiện lại dock nếu đang ẩn.
+    pub fn handle_list_scroll(&mut self, dy: f32, can_hide: bool, cx: &mut Context<Self>) {
         if dy.abs() < 0.5 {
             return;
         }
@@ -567,7 +568,7 @@ impl MobileDockView {
         }
         self.scroll_accum = (self.scroll_accum + dy).clamp(-120.0, 120.0);
 
-        if self.scroll_accum <= -18.0 && self.vis_target > 0.5 {
+        if can_hide && self.scroll_accum <= -18.0 && self.vis_target > 0.5 {
             self.vis_target = 0.0;
             self.avatar_menu_open = false;
             self.scroll_accum = 0.0;
@@ -735,13 +736,7 @@ impl Render for MobileDockView {
                 .iter()
                 .filter(|item| item.trashed)
                 .count() as i64;
-            let has_blocking_modal = s.settings_open
-                || s.profile_modal_open
-                || s.storage_modal_open
-                || s.lightbox.is_some()
-                || s.person_card.is_some()
-                || s.create_group_open
-                || s.contact_manager_open.is_some();
+            let has_blocking_modal = s.has_blocking_modal();
             (
                 s.lang(),
                 pal,
@@ -823,8 +818,12 @@ impl Render for MobileDockView {
         }
 
         // Khi dock đang ẩn hẳn (do cuộn xuống): tháo vùng bấm capsule để không cản dòng cuối,
-        // chỉ giữ dải cảm biến mảnh 14px ở sát mép đáy để rê chuột vào là dock trồi lên lại.
+        // chỉ giữ dải cảm biến mảnh 14px ở sát mép đáy để rê chuột vào là dock trồi lên lại
+        // (tắt cảm biến khi đang mở modal chặn toàn màn hình).
         if self.vis <= 0.01 && self.vis_target < 0.5 {
+            if has_blocking_modal {
+                return div().id("mobile-dock-bottom-sensor-idle");
+            }
             let view_reveal = cx.entity().clone();
             return div()
                 .id("mobile-dock-bottom-sensor")
@@ -1440,7 +1439,7 @@ impl Render for MobileDockView {
                     .into_any_element()
             };
 
-            capsule = capsule.child(deferred(pop_animated).with_priority(68));
+            capsule = capsule.child(deferred(pop_animated).with_priority(30));
         }
 
         // Bọc căn giữa nổi phía trên danh sách (trượt êm theo `vis`: -76px -> +12px).
@@ -1526,5 +1525,27 @@ mod tests {
         assert!(settled, "spring must settle cleanly to 0% CPU");
         assert!((s.cx - slot_center_x(w, 0)).abs() < 0.01);
         assert_eq!(s.push_l, 0.0);
+    }
+
+    #[test]
+    fn blocking_modal_detects_all_overlay_modals_including_wallpaper_and_logout() {
+        let mut s = AppStore::new();
+        s.app_lock.mode = crate::app::app_lock::Mode::Ready;
+        assert!(!s.has_blocking_modal());
+
+        s.logout_confirm = true;
+        assert!(s.has_blocking_modal());
+        s.logout_confirm = false;
+
+        s.sync_open = true;
+        assert!(s.has_blocking_modal());
+        s.sync_open = false;
+
+        s.wallpaper.editor = Some(Default::default());
+        assert!(s.has_blocking_modal());
+        s.wallpaper.editor = None;
+
+        s.group_popup_open = true;
+        assert!(s.has_blocking_modal());
     }
 }

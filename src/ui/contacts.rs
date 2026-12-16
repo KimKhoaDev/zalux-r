@@ -284,6 +284,18 @@ pub struct ContactsPaneView {
 }
 
 impl ContactsPaneView {
+    /// Trả về `true` nếu tab Danh bạ hiện tại thực sự có nội dung cuộn dọc (`max_offset > 1px`).
+    pub fn active_mobile_list_scrollable(&self, cx: &App) -> bool {
+        let tab = self.store.read(cx).contacts_tab;
+        let max_y = match tab {
+            0 => logical(self.friends_list_state.max_offset_for_scrollbar().y),
+            1 => logical(self.groups_scroll.0.borrow().base_handle.max_offset().y),
+            2 => logical(self.reqs_scroll.max_offset().y),
+            _ => 0.0,
+        };
+        max_y > 1.0
+    }
+
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let lang = store.read(cx).lang();
         let search_input = cx.new(|cx| {

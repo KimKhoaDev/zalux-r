@@ -94,8 +94,19 @@ pub(crate) fn wire_text(text: &str) -> String {
     out
 }
 
+fn clamp_char_boundary(s: &str, idx: usize) -> usize {
+    let mut i = idx.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 /// Thay vùng chọn trong một lần để Ctrl+Z hoàn tác được cả cặp dấu.
 pub(crate) fn toggle(text: &str, selection: Range<usize>) -> (Range<usize>, String, Range<usize>) {
+    let lo = clamp_char_boundary(text, selection.start.min(selection.end));
+    let hi = clamp_char_boundary(text, selection.start.max(selection.end));
+    let selection = lo..hi;
     for code in spans(text) {
         if code.body == selection || code.source == selection {
             let value = &text[code.body];
@@ -175,5 +186,23 @@ mod tests {
     fn emoji_conversion_skips_only_code() {
         let code = "`:D 😄`\n```\n  :D 😄\n```";
         assert_eq!(wire_text(&format!("😄 {code} 😄")), format!(":D {code} :D"));
+    }
+
+    #[test]
+    fn toggle_clamps_reversed_and_non_char_boundary_ranges_safely() {
+        let text = "Xin chào Việt Nam";
+        let start = text.find("Việt").unwrap();
+        let end = start + "Việt".len();
+        // Vùng chọn ngược (end..start) vẫn bọc đúng mà không panic.
+        let (range, marked, inner) = toggle(text, end..start);
+        assert_eq!(range, start..end);
+        assert_eq!(marked, "`Việt`");
+        assert_eq!(inner, (start + 1)..(end + 1));
+
+        // Chỉ số rơi giữa ký tự UTF-8 đa byte hoặc vượt độ dài chuỗi được kẹp an toàn.
+        let mid_utf8 = start + "Vi".len() + 1; // giữa byte của 'ệ'
+        let (r2, m2, _) = toggle(text, mid_utf8..999);
+        assert!(text.is_char_boundary(r2.start) && text.is_char_boundary(r2.end));
+        assert!(m2.starts_with('`') && m2.ends_with('`'));
     }
 }

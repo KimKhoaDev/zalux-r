@@ -596,4 +596,14 @@ mod tests {
             Some("https://example.com/b")
         );
     }
+
+    #[test]
+    fn fenced_code_block_prose_keeps_outside_url_and_ignores_url_inside_code() {
+        let text = "Tài liệu https://docs.rs/gpui\n```bash\ncurl https://internal.example/secret\n```";
+        let prose = message_code::prose(text);
+        assert_eq!(
+            super::super::extract_first_url(&prose).as_deref(),
+            Some("https://docs.rs/gpui")
+        );
+    }
 }

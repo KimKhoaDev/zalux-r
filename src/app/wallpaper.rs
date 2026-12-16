@@ -38,6 +38,7 @@ pub struct Wallpapers {
 pub struct Editor {
     tid: Option<String>,
     pub draft: Option<Picture>,
+    pub effects: Effects,
     pub pending_preset: Option<Preset>,
     pub dirty: bool,
     picking: bool,
@@ -370,10 +371,12 @@ pub fn open(store: &Entity<AppStore>, tid: Option<String>, cx: &mut App) {
             return;
         }
         let draft = slot.picture.clone();
+        let effects = draft.as_ref().map(|p| p.effects).unwrap_or_default();
         w.edit_seq = w.edit_seq.wrapping_add(1);
         let mut editor = Editor {
             tid,
             draft,
+            effects,
             ..Default::default()
         };
         if let Some(ref pic) = editor.draft {
@@ -413,12 +416,16 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             if e.saving {
                 return None;
             }
-            let current = e.draft.clone()?;
+            e.effects = effects;
+            e.dirty = true;
+            let Some(current) = e.draft.clone() else {
+                cx.notify();
+                return None;
+            };
             if current.rendered_blur() == effects.blur {
                 if let Some(d) = e.draft.as_mut() {
                     d.effects = effects;
                 }
-                e.dirty = true;
                 cx.notify();
                 return None;
             }
@@ -426,7 +433,6 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             if let Some(cached) = e.cached_blur(effects.blur, &current).cloned() {
                 e.blur_seq = e.blur_seq.wrapping_add(1);
                 e.draft = Some(cached.with_effects(effects));
-                e.dirty = true;
                 cx.notify();
                 return None;
             }
@@ -436,7 +442,6 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             if let Some(d) = e.draft.as_mut() {
                 d.effects = effects;
             }
-            e.dirty = true;
             e.blur_seq = e.blur_seq.wrapping_add(1);
             cx.notify();
             Some((
@@ -507,7 +512,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             if e.saving {
                 return None;
             }
-            let effects = e.draft.as_ref().map(|p| p.effects).unwrap_or_default();
+            let effects = e.effects;
             e.pending_preset = Some(id);
             e.dirty = true;
             e.source_seq = e.source_seq.wrapping_add(1);
@@ -536,7 +541,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                 .ok()
                 .flatten();
 
-                store.update(cx, |s, cx| {
+                let follow_up_blur = store.update(cx, |s, cx| {
                     let w = &mut s.wallpaper;
                     if !s.logged_in
                         || s.session_gen != session
@@ -545,36 +550,34 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                         || w.uid != uid
                         || w.edit_seq != edit_seq
                     {
-                        return;
+                        return None;
                     }
-                    let Some(e) = &mut w.editor else { return };
+                    let e = w.editor.as_mut()?;
                     if e.source_seq != source_seq {
-                        return;
+                        return None;
                     }
                     e.pending_preset = None;
                     if let Some(picture) = rendered {
-                        let latest_effects = e
-                            .draft
-                            .as_ref()
-                            .map(|d| d.effects)
-                            .unwrap_or(effects);
-                        let pic = if latest_effects.blur == picture.rendered_blur() {
-                            picture.with_effects(latest_effects)
-                        } else {
-                            picture
-                        };
+                        let latest_effects = e.effects;
+                        let needs_blur = latest_effects.blur != picture.rendered_blur();
+                        let pic = picture.with_effects(latest_effects);
                         e.cache_picture(&pic);
                         e.draft = Some(pic);
                         cx.notify();
+                        return needs_blur.then_some(latest_effects);
                     }
+                    None
                 });
+                if let Some(latest_effects) = follow_up_blur {
+                    cx.update(|cx| self::change(&store, Change::Adjust(latest_effects), cx));
+                }
             })
             .detach();
         }
         return;
     }
 
-    let Some((tid, draft, pending_preset, seq, source_seq, session, uid, db_gen)) =
+    let Some((tid, draft, editor_effects, pending_preset, seq, source_seq, session, uid, db_gen)) =
         store.update(cx, |s, cx| {
             let w = &mut s.wallpaper;
             let e = w.editor.as_mut()?;
@@ -587,6 +590,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             cx.notify();
             if matches!(change, Change::Reset) {
                 e.draft = None;
+                e.effects = Effects::default();
                 e.pending_preset = None;
                 e.dirty = true;
                 e.source_seq = e.source_seq.wrapping_add(1);
@@ -602,6 +606,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             Some((
                 e.tid.clone(),
                 e.draft.clone(),
+                e.effects,
                 e.pending_preset,
                 w.edit_seq,
                 e.source_seq,
@@ -631,15 +636,14 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                 Change::Pick => Picture::import(&path.ok_or(())?).map(Some).ok_or(()),
                 Change::Save => {
                     let final_pic = if let Some(preset) = pending_preset {
-                        let fx = draft.as_ref().map(|p| p.effects).unwrap_or_default();
-                        Some(Picture::render(preset.svg().into(), fx).ok_or(())?)
+                        Some(Picture::render(preset.svg().into(), editor_effects).ok_or(())?)
                     } else {
                         match draft {
-                            Some(p) if p.rendered_blur() != p.effects.blur => {
-                                let fx = p.effects;
-                                Some(p.adjust(fx).ok_or(())?)
+                            Some(p) if p.rendered_blur() != editor_effects.blur => {
+                                Some(p.adjust(editor_effects).ok_or(())?)
                             }
-                            other => other,
+                            Some(p) => Some(p.with_effects(editor_effects)),
+                            None => None,
                         }
                     };
                     let value = final_pic.as_ref().map(Picture::source);
@@ -691,6 +695,7 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
                         e.blur_cache.clear();
                         e.blur_seq = e.blur_seq.wrapping_add(1);
                         e.cache_picture(&picture);
+                        e.effects = picture.effects;
                         e.draft = Some(picture);
                         e.dirty = true;
                     }
