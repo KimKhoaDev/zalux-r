@@ -1,25 +1,122 @@
-//! Các nấc cách đều trên thanh kéo, kể cả khi giá trị không cách đều (vd. 0, 4, 8, 16).
+//! Thanh kéo phân nấc dùng chung (Flat 2.5D Filleted + vật lý lò xo + tooltip khi kéo).
 mod track;
+
 use super::icons::{icon, IconKind};
-use super::theme::Palette;
+use super::theme::{hexa, Palette};
 use crate::i18n::{t, Lang};
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, App, Context, ElementId, Entity, FontFeatures, FontWeight, Subscription,
+    canvas, deferred, div, point, px, App, Bounds, BoxShadow, Context, DispatchPhase, ElementId,
+    FontFeatures, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Window,
 };
-use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use std::rc::Rc;
+use std::time::Instant;
 pub use track::Scale;
 
-struct Binding {
-    slider: Entity<SliderState>,
-    last_value: i16,
+type OnChange = Rc<dyn Fn(i16, &mut App)>;
+
+struct SliderModel {
+    pos: f32,
+    vel: f32,
+    target_pos: f32,
+    plump: f32,
+    locked_idx: usize,
+    last_external: i16,
+    dragging: bool,
+    last_tick: Option<Instant>,
+    track_bounds: Bounds<Pixels>,
     on_change: OnChange,
-    _subscription: Subscription,
+    steps: &'static [i16],
+    default_idx: usize,
+    release_only: bool,
+    disabled: bool,
 }
 
-type OnChange = Rc<dyn Fn(i16, &mut App)>;
+impl SliderModel {
+    fn last(&self) -> usize {
+        self.steps.len().saturating_sub(1)
+    }
+
+    fn step_physics(&mut self) -> bool {
+        let last_f = self.last() as f32;
+        let settled_already = (self.target_pos - self.pos).abs() < 0.002
+            && self.vel.abs() < 0.005
+            && self.plump < 0.004
+            && !self.dragging;
+        if settled_already {
+            self.pos = self.target_pos.clamp(0.0, last_f);
+            self.vel = 0.0;
+            self.plump = 0.0;
+            self.last_tick = None;
+            return false;
+        }
+
+        let now = Instant::now();
+        let dt = self
+            .last_tick
+            .map(|t| now.duration_since(t).as_secs_f32().min(0.032))
+            .unwrap_or(0.016);
+        self.last_tick = Some(now);
+
+        let (stiffness, damping) = if self.dragging {
+            (540.0_f32, 34.0_f32)
+        } else {
+            (350.0_f32, 24.0_f32)
+        };
+        self.vel = (self.vel + (self.target_pos - self.pos) * stiffness * dt) * (-damping * dt).exp();
+        self.pos = (self.pos + self.vel * dt).clamp(0.0, last_f);
+        self.plump *= (-13.0 * dt).exp();
+        if self.plump < 0.004 {
+            self.plump = 0.0;
+        }
+
+        let settled = (self.target_pos - self.pos).abs() < 0.002
+            && self.vel.abs() < 0.005
+            && self.plump == 0.0
+            && !self.dragging;
+        if settled {
+            self.pos = self.target_pos.clamp(0.0, last_f);
+            self.vel = 0.0;
+            self.last_tick = None;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn lock_to(&mut self, idx: usize, emit: bool) -> Option<(OnChange, i16)> {
+        let next = idx.min(self.last());
+        let changed = next != self.locked_idx;
+        self.locked_idx = next;
+        self.target_pos = next as f32;
+        if changed {
+            self.plump = 1.0;
+            if emit {
+                return Some((self.on_change.clone(), self.steps[next]));
+            }
+        }
+        None
+    }
+
+    fn pointer_update(&mut self, x_px: f32) -> Option<(OnChange, i16)> {
+        let width = f32::from(self.track_bounds.size.width);
+        let left = f32::from(self.track_bounds.left());
+        if width <= 1.0 || self.last() == 0 {
+            return None;
+        }
+        let (pulled, nearest_idx) = magnetic_pos(x_px, left, width, self.last());
+        self.target_pos = pulled;
+        if nearest_idx != self.locked_idx {
+            self.locked_idx = nearest_idx;
+            self.plump = 0.9;
+            if !self.release_only {
+                return Some((self.on_change.clone(), self.steps[nearest_idx]));
+            }
+        }
+        None
+    }
+}
 
 /// Dùng id riêng cho mỗi nguồn giá trị. Đổi id khi thay đối tượng đang chỉnh.
 #[derive(IntoElement)]
@@ -46,8 +143,21 @@ fn nearest(steps: &[i16], value: i16) -> usize {
         .map_or(0, |(i, _)| i)
 }
 
+#[cfg(test)]
 fn index(position: f32, steps: &[i16]) -> usize {
-    position.round().clamp(0., (steps.len() - 1) as f32) as usize
+    position.round().clamp(0.0, (steps.len() - 1) as f32) as usize
+}
+
+/// Độ kéo nam châm giữ đầu kéo hơi căng về phía nấc gần nhất giống demo HTML.
+fn magnetic_pos(x: f32, left: f32, width: f32, last: usize) -> (f32, usize) {
+    let pad = track::TRACK_PAD_X;
+    let span = (width - pad * 2.0).max(20.0);
+    let raw = ((x - left - pad) / span).clamp(0.0, 1.0) * last as f32;
+    let snapped = raw.round().clamp(0.0, last as f32);
+    let delta = raw - snapped;
+    let pulled = (snapped + delta.signum() * (delta.abs() * 2.0).powf(1.45) * 0.5)
+        .clamp(0.0, last as f32);
+    (pulled, snapped as usize)
 }
 
 impl RenderOnce for SteppedSlider {
@@ -69,127 +179,311 @@ impl RenderOnce for SteppedSlider {
         if steps.len() < 2 {
             return div().into_any_element();
         }
-        let binding = window.use_keyed_state(id.clone(), cx, |_, cx: &mut Context<Binding>| {
-            let slider = cx.new(|_| {
-                SliderState::new()
-                    .min(0.)
-                    .max((steps.len() - 1) as f32)
-                    .step(1.)
-                    .default_value(nearest(steps, value) as f32)
-            });
-            let subscription = cx.subscribe(&slider, move |binding, _, event: &SliderEvent, cx| {
-                let v = match event {
-                    SliderEvent::Change(v) if !release_only => Some(v),
-                    SliderEvent::Release(v) if release_only => Some(v),
-                    _ => None,
-                };
-                if let Some(v) = v {
-                    (binding.on_change)(steps[index(v.end(), steps)], cx);
-                }
-                cx.notify();
-            });
-            Binding {
-                slider,
-                last_value: value,
+
+        let reset_idx = nearest(steps, default);
+        let model = window.use_keyed_state(id.clone(), cx, |_, _: &mut Context<SliderModel>| {
+            let init_idx = nearest(steps, value);
+            SliderModel {
+                pos: init_idx as f32,
+                vel: 0.0,
+                target_pos: init_idx as f32,
+                plump: 0.0,
+                locked_idx: init_idx,
+                last_external: value,
+                dragging: false,
+                last_tick: None,
+                track_bounds: Bounds::default(),
                 on_change: on_change.clone(),
-                _subscription: subscription,
+                steps,
+                default_idx: reset_idx,
+                release_only,
+                disabled,
             }
         });
-        // Chỉ đồng bộ prop mới. Trong lúc kéo, giá trị chờ Release khác prop là hợp lệ.
-        let slider = binding.update(cx, |binding, cx| {
-            binding.on_change = on_change.clone();
-            if binding.last_value != value {
-                binding.last_value = value;
+
+        let (idx, pos, plump, dragging, track_w, needs_frame) = model.update(cx, |m, _| {
+            m.on_change = on_change.clone();
+            m.steps = steps;
+            m.default_idx = reset_idx;
+            m.release_only = release_only;
+            m.disabled = disabled;
+            if disabled && m.dragging {
+                m.dragging = false;
+                m.target_pos = m.locked_idx as f32;
+            }
+            if m.last_external != value {
+                m.last_external = value;
                 let target = nearest(steps, value);
-                if index(binding.slider.read(cx).value().end(), steps) != target {
-                    binding
-                        .slider
-                        .update(cx, |s, cx| s.set_value(target as f32, window, cx));
+                if !m.dragging && m.locked_idx != target {
+                    m.locked_idx = target;
+                    m.target_pos = target as f32;
+                    m.plump = 0.85;
                 }
             }
-            binding.slider.clone()
+            let needs_frame = m.step_physics();
+            (
+                m.locked_idx.min(steps.len() - 1),
+                m.pos,
+                m.plump,
+                m.dragging,
+                f32::from(m.track_bounds.size.width),
+                needs_frame,
+            )
         });
-        let idx = index(slider.read(cx).value().end(), steps);
-        let reset = nearest(steps, default);
-        let can_reset = !disabled && idx != reset;
+
+        if needs_frame {
+            window.request_animation_frame();
+        }
+
+        let last = steps.len() - 1;
+        let modified = !disabled && idx != reset_idx;
+        let can_reset = modified;
+        let value_text = format(steps[idx], lang);
+        let tip_text = value_text.clone();
+
         let track = track::Track {
             scale,
-            last: steps.len() - 1,
-            default: reset,
-            selected: idx,
+            last,
+            default: reset_idx,
+            pos,
+            plump,
+            dragging,
+            disabled,
         };
+
+        let model_paint = model.clone();
+        let model_reset = model.clone();
+
+        // Tooltip nổi bám theo đầu kéo khi đang kéo chuột.
+        let drag_tooltip = if dragging && track_w > 1.0 {
+            let fake_bounds = Bounds {
+                origin: point(px(0.0), px(0.0)),
+                size: gpui::size(px(track_w), px(36.0)),
+            };
+            let cur_x = track::Track::x_for_pos(fake_bounds, last, pos);
+            let wrap_w = 72.0_f32;
+            let left = cur_x - wrap_w * 0.5;
+            Some(
+                deferred(
+                    div()
+                        .absolute()
+                        .top(px(-20.0))
+                        .left(px(left))
+                        .w(px(wrap_w))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .bg(pal.surface3)
+                                .border_1()
+                                .border_color(pal.border_strong)
+                                .shadow(vec![BoxShadow {
+                                    color: hexa(0x000000, if pal.is_dark { 0.42 } else { 0.16 }),
+                                    offset: point(px(0.0), px(4.0)),
+                                    blur_radius: px(12.0),
+                                    spread_radius: px(0.0),
+                                    inset: false,
+                                }])
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
+                                .text_color(pal.text)
+                                .whitespace_nowrap()
+                                .child(tip_text),
+                        ),
+                )
+                .with_priority(80),
+            )
+        } else {
+            None
+        };
+
         div()
             .id(id)
             .w_full()
             .flex()
             .items_center()
-            .h(px(44.))
-            .px(px(12.))
-            .gap(px(8.))
-            .child(div().w(px(74.)).flex_shrink_0().child(label))
+            .h(px(46.0))
+            .px(px(12.0))
+            .gap(px(10.0))
             .child(
-                div().flex_1().min_w_0().px(px(10.)).child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        // Giữ hitbox, kéo, bàn phím và trợ năng của Slider gốc.
-                        .child(
-                            Slider::new(&slider)
-                                .disabled(disabled)
-                                .accessibility_label(label)
-                                .opacity(0.),
-                        )
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, _, window, _| track.paint(bounds, pal, window),
-                            )
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .size_full(),
-                        ),
-                ),
+                div()
+                    .w(px(74.0))
+                    .flex_shrink_0()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if disabled { pal.muted } else { pal.text })
+                    .child(label),
             )
             .child(
                 div()
-                    .w(px(56.))
-                    .h(px(24.))
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .when(!disabled, |d| d.cursor_pointer())
+                    .children(drag_tooltip)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, cx| {
+                                model_paint.update(cx, |m, _| {
+                                    m.track_bounds = bounds;
+                                });
+                                track.paint(bounds, pal, window);
+
+                                // Bắt mouse down trong vùng thanh kéo (hỗ trợ double-click đặt lại mặc định).
+                                let m_down = model_paint.clone();
+                                window.on_mouse_event(
+                                    move |ev: &MouseDownEvent, phase, window, cx| {
+                                        if phase != DispatchPhase::Bubble
+                                            || ev.button != MouseButton::Left
+                                            || !bounds.contains(&ev.position)
+                                        {
+                                            return;
+                                        }
+                                        let (handled, emit) = m_down.update(cx, |m, _| {
+                                            if m.disabled {
+                                                return (false, None);
+                                            }
+                                            if ev.click_count >= 2 {
+                                                m.dragging = false;
+                                                (true, m.lock_to(m.default_idx, true))
+                                            } else {
+                                                m.dragging = true;
+                                                (true, m.pointer_update(f32::from(ev.position.x)))
+                                            }
+                                        });
+                                        if let Some((cb, val)) = emit {
+                                            cb(val, cx);
+                                        }
+                                        if handled {
+                                            cx.stop_propagation();
+                                            window.refresh();
+                                        }
+                                    },
+                                );
+
+                                // Bắt mouse move toàn cửa sổ khi đang kéo để không rớt giữa chừng.
+                                let m_move = model_paint.clone();
+                                window.on_mouse_event(
+                                    move |ev: &MouseMoveEvent, phase, window, cx| {
+                                        if phase != DispatchPhase::Bubble {
+                                            return;
+                                        }
+                                        let (moved, emit) = m_move.update(cx, |m, _| {
+                                            if !m.dragging || m.disabled {
+                                                return (false, None);
+                                            }
+                                            (true, m.pointer_update(f32::from(ev.position.x)))
+                                        });
+                                        if let Some((cb, val)) = emit {
+                                            cb(val, cx);
+                                        }
+                                        if moved {
+                                            window.refresh();
+                                        }
+                                    },
+                                );
+
+                                // Bắt mouse up toàn cửa sổ để kết thúc kéo và snap mượt về nấc.
+                                let m_up = model_paint.clone();
+                                window.on_mouse_event(
+                                    move |ev: &MouseUpEvent, phase, window, cx| {
+                                        if phase != DispatchPhase::Bubble
+                                            || ev.button != MouseButton::Left
+                                        {
+                                            return;
+                                        }
+                                        let (ended, emit) = m_up.update(cx, |m, _| {
+                                            if !m.dragging {
+                                                return (false, None);
+                                            }
+                                            m.dragging = false;
+                                            m.target_pos = m.locked_idx as f32;
+                                            m.plump = m.plump.max(0.6);
+                                            let emit = if m.release_only && !m.disabled {
+                                                Some((m.on_change.clone(), m.steps[m.locked_idx]))
+                                            } else {
+                                                None
+                                            };
+                                            (true, emit)
+                                        });
+                                        if let Some((cb, val)) = emit {
+                                            cb(val, cx);
+                                        }
+                                        if ended {
+                                            window.refresh();
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(56.0))
+                    .h(px(24.0))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
-                    .bg(pal.surface)
+                    .rounded(px(6.5))
+                    .bg(if modified {
+                        pal.accent_soft
+                    } else {
+                        pal.surface
+                    })
                     .border_1()
-                    .border_color(pal.border)
-                    .text_size(px(12.))
+                    .border_color(if modified {
+                        pal.accent_border
+                    } else {
+                        pal.border
+                    })
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
-                    .text_color(pal.accent_fg)
-                    .child(format(steps[idx], lang)),
+                    .text_color(if modified { pal.accent_fg } else { pal.text2 })
+                    .child(value_text),
             )
             .child(
                 div()
                     .id("reset")
-                    .size(px(28.))
+                    .size(px(26.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
-                    .opacity(if can_reset { 1. } else { 0.26 })
+                    .rounded(px(7.0))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .opacity(if can_reset { 1.0 } else { 0.26 })
                     .aria_label(t(lang, "Đặt lại", "Reset"))
                     .when(can_reset, |d| {
                         d.cursor_pointer()
-                            .hover(move |h| h.bg(pal.hover_subtle))
+                            .hover(move |h| h.bg(pal.accent_soft).border_color(pal.accent_border))
                             .on_click(move |_, window, cx| {
-                                slider.update(cx, |s, cx| s.set_value(reset as f32, window, cx));
-                                on_change(steps[reset], cx);
+                                let emit = model_reset.update(cx, |m, _| {
+                                    m.dragging = false;
+                                    m.lock_to(reset_idx, true)
+                                });
+                                if let Some((cb, val)) = emit {
+                                    cb(val, cx);
+                                }
+                                window.refresh();
                             })
                     })
-                    .child(icon(IconKind::Refresh, 14., pal.text2)),
+                    .child(icon(
+                        IconKind::Refresh,
+                        14.0,
+                        if can_reset { pal.accent_fg } else { pal.faint },
+                    )),
             )
             .into_any_element()
     }
@@ -197,7 +491,8 @@ impl RenderOnce for SteppedSlider {
 
 #[cfg(test)]
 mod tests {
-    use super::{index, nearest};
+    use super::{index, magnetic_pos, nearest};
+
     #[test]
     fn clamps_rounded_slider_positions() {
         let steps = [0, 4, 8, 16];
@@ -215,5 +510,21 @@ mod tests {
         assert_eq!(nearest(&steps, 17), 3);
         assert_eq!(nearest(&[-50, -25, 0, 25, 50], 0), 2);
         assert_eq!(nearest(&[80, 90, 100, 110, 120, 140, 160], 100), 2);
+    }
+
+    #[test]
+    fn magnetic_pull_snaps_near_steps_and_clamps_bounds() {
+        let (p0, i0) = magnetic_pos(0.0, 10.0, 200.0, 4);
+        assert_eq!(i0, 0);
+        assert_eq!(p0, 0.0);
+
+        let (p4, i4) = magnetic_pos(500.0, 10.0, 200.0, 4);
+        assert_eq!(i4, 4);
+        assert_eq!(p4, 4.0);
+
+        // Mid-way to step 2 stays monotonically pulled toward nearest step.
+        let (pm, im) = magnetic_pos(110.0, 10.0, 200.0, 4);
+        assert_eq!(im, 2);
+        assert!((pm - 2.0).abs() < 0.05);
     }
 }
