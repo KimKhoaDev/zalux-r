@@ -26,6 +26,8 @@ pub struct Wallpapers {
     thread_seq: u64,
     common: Slot,
     thread: Slot,
+    /// Bộ nhớ đệm nhẹ (tối đa 8 hội thoại gần nhất) để hình nền riêng hiện tức thì ở khung hình 0.
+    thread_cache: Vec<(String, Option<Picture>)>,
     edit_seq: u64,
     quick_seq: u64,
     quick_saving: bool,
@@ -89,13 +91,25 @@ impl Wallpapers {
     }
 
     pub fn current(&self, tid: &str) -> Option<&Picture> {
-        if self.thread.loading || self.active.as_deref() != Some(tid) {
-            return None;
+        if !self.thread.loading && self.active.as_deref() == Some(tid) {
+            if let Some(pic) = self.thread.picture.as_ref() {
+                return Some(pic);
+            }
         }
-        self.thread
-            .picture
-            .as_ref()
-            .or(self.common.picture.as_ref())
+        if let Some((_, Some(pic))) = self.thread_cache.iter().find(|(id, _)| id == tid) {
+            return Some(pic);
+        }
+        self.common.picture.as_ref()
+    }
+
+    fn cache_thread(&mut self, tid: &str, pic: Option<Picture>) {
+        if let Some(pos) = self.thread_cache.iter().position(|(id, _)| id == tid) {
+            self.thread_cache.remove(pos);
+        }
+        self.thread_cache.push((tid.to_owned(), pic));
+        if self.thread_cache.len() > 8 {
+            self.thread_cache.remove(0);
+        }
     }
 
     pub fn common_preset(&self) -> Option<Preset> {
@@ -162,7 +176,19 @@ pub fn sync(store: &Entity<AppStore>, cx: &mut App) {
         }
         w.thread_seq = w.thread_seq.wrapping_add(1);
         w.active.clone_from(&s.active);
-        w.thread = Slot::default();
+        let cached = s
+            .active
+            .as_deref()
+            .and_then(|tid| w.thread_cache.iter().find(|(id, _)| id == tid))
+            .map(|(_, pic)| pic.clone());
+        w.thread = match cached {
+            Some(picture) => Slot {
+                picture,
+                loading: false,
+                failed: false,
+            },
+            None => Slot::default(),
+        };
         if w.editor.as_ref().is_some_and(Editor::per_chat) {
             w.editor = None;
         }
@@ -171,8 +197,16 @@ pub fn sync(store: &Entity<AppStore>, cx: &mut App) {
     if account_changed {
         load(store.clone(), None, cx);
     }
-    if active.is_some() {
-        load(store.clone(), active, cx);
+    if let Some(tid) = active {
+        let has_cache = store
+            .read(cx)
+            .wallpaper
+            .thread_cache
+            .iter()
+            .any(|(id, _)| id == &tid);
+        if !has_cache {
+            load(store.clone(), Some(tid), cx);
+        }
     }
 }
 
@@ -201,6 +235,7 @@ fn load(store: Entity<AppStore>, tid: Option<String>, cx: &mut App) {
                 return;
             }
         }
+        let tid_key = tid.clone();
         let result = tokio_rt()
             .spawn_blocking(move || {
                 api::load_wallpaper(&uid, db_gen, tid.as_deref())
@@ -212,10 +247,16 @@ fn load(store: Entity<AppStore>, tid: Option<String>, cx: &mut App) {
             .unwrap_or(Err(()));
         store.update(cx, |s, cx| {
             if valid(s) {
+                let pic = result.as_ref().ok().cloned().flatten();
+                if let Some(ref tid) = tid_key {
+                    if result.is_ok() {
+                        s.wallpaper.cache_thread(tid, pic.clone());
+                    }
+                }
                 *s.wallpaper.slot(per_chat) = Slot {
                     loading: false,
                     failed: result.is_err(),
-                    picture: result.ok().flatten(),
+                    picture: pic,
                 };
                 cx.notify();
             }
@@ -633,6 +674,10 @@ pub fn change(store: &Entity<AppStore>, change: Change, cx: &mut App) {
             match result {
                 Ok(picture) if matches!(change, Change::Save) => {
                     let per_chat = e.per_chat();
+                    let saved_tid = e.tid.clone();
+                    if let Some(tid) = saved_tid {
+                        w.cache_thread(&tid, picture.clone());
+                    }
                     *w.slot(per_chat) = Slot {
                         picture,
                         ..Default::default()

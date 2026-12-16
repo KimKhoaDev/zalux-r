@@ -1102,6 +1102,7 @@ pub fn render_slime_droplet(
     left_px: f32,
     center_y_px: f32,
     nav_open: bool,
+    mobile_back: bool,
     sprouted: bool,
     unread: u32,
     use_primary_dye: bool,
@@ -1157,7 +1158,7 @@ pub fn render_slime_droplet(
             .into_any_element()
     } else {
         icon(
-            if nav_open {
+            if nav_open || mobile_back {
                 IconKind::ChevronLeft
             } else {
                 IconKind::ChevronRight
