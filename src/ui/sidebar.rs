@@ -1984,7 +1984,9 @@ impl SidebarView {
                 };
                 list_col = list_col.child(empty_el);
             } else {
-                let item_count = entries.len();
+                let mobile_pad = self.store.read(cx).mobile_layout;
+                let real_count = entries.len();
+                let item_count = real_count + usize::from(mobile_pad);
                 let entries_rc = Rc::new(entries);
                 let labels_rc = Rc::new(label_color_map);
                 let store_for_list = self.store.clone();
@@ -1996,6 +1998,10 @@ impl SidebarView {
                     move |range, _window, cx| {
                         let mut out = Vec::with_capacity(range.len());
                         for idx in range {
+                            if idx >= real_count {
+                                out.push(div().w_full().h(px(THREAD_ROW_HEIGHT_PX)).into_any_element());
+                                continue;
+                            }
                             let Some(entry) = entries_rc.get(idx) else {
                                 continue;
                             };
@@ -2128,7 +2134,7 @@ impl SidebarView {
             .track_scroll(&self.search_scroll)
             .flex()
             .flex_col()
-            .pb(px(14.0));
+            .pb(px(if self.store.read(cx).mobile_layout { 88.0 } else { 14.0 }));
 
         // --- Trường hợp 1: Chưa nhập từ khoá -> Lọc nhanh (Nhắc bạn / Biểu cảm) & Tìm gần đây ---
         if q.is_empty() {
@@ -3660,6 +3666,7 @@ impl SidebarView {
         }
         head = head.child(chip_bar);
 
+        let mobile_pb = if self.store.read(cx).mobile_layout { 88.0 } else { 8.0 };
         let mut list = div()
             .id("sidebar-notifs-scroll")
             .flex_1()
@@ -3670,6 +3677,7 @@ impl SidebarView {
             .flex()
             .flex_col()
             .p(px(8.0))
+            .pb(px(mobile_pb))
             .gap(px(6.0));
 
         if loading && rows.is_empty() {
@@ -4653,6 +4661,7 @@ impl SidebarView {
 
         let scroll_handle_chk = self.trash_scroll.clone();
         let st_lazy = self.store.clone();
+        let mobile_pb = if self.store.read(cx).mobile_layout { 88.0 } else { 8.0 };
         let mut list = div()
             .id("sidebar-trash-scroll")
             .flex_1()
@@ -4679,6 +4688,7 @@ impl SidebarView {
             .flex()
             .flex_col()
             .p(px(8.0))
+            .pb(px(mobile_pb))
             .gap(px(6.0));
 
         let is_empty = if cur_sub == 0 {
@@ -5518,6 +5528,7 @@ impl Render for SidebarView {
 
         let live_vw = logical(window.viewport_size().width) as f64;
         let effective_vw = if live_vw > 100.0 { live_vw } else { viewport.0 };
+        let is_mobile = effective_vw > 100.0 && effective_vw < crate::ui::MOBILE_BP;
         let sidebar_w = compute_sidebar_width(compact_layout, effective_vw);
 
         let mut root = div()
@@ -5526,11 +5537,12 @@ impl Render for SidebarView {
             .h_full()
             .flex_shrink_0()
             .bg(pal.bg2)
-            .border_r_1()
-            .border_color(if compact_layout {
-                pal.border_strong
-            } else {
-                pal.line_soft
+            .when(!is_mobile, |d| {
+                d.border_r_1().border_color(if compact_layout {
+                    pal.border_strong
+                } else {
+                    pal.line_soft
+                })
             })
             .flex()
             .flex_col()
@@ -6460,7 +6472,9 @@ fn render_icon_empty_state(
 
 /// Tính bề rộng cột Sidebar nhất quán giữa `SidebarView` và overlay bộ lọc trên `RootShell`.
 pub(crate) fn compute_sidebar_width(compact_layout: bool, effective_vw: f64) -> f32 {
-    if compact_layout {
+    if effective_vw > 100.0 && effective_vw < crate::ui::MOBILE_BP {
+        effective_vw as f32
+    } else if compact_layout {
         (effective_vw as f32 - 64.0 - 44.0).clamp(SIDEBAR_COMPACT_WIDTH_PX, 324.0)
     } else if effective_vw < 1060.0 {
         286.0

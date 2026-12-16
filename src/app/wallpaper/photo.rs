@@ -245,11 +245,13 @@ mod tests {
         };
         assert_eq!(w.preview(&reset).unwrap().effects.opacity, 60);
         assert_eq!(w.current("a").unwrap().effects.opacity, 80);
-        assert!(w.current("b").is_none());
+        // Sang hội thoại khác không rò nền riêng của "a", rơi ngay về nền chung 60 (không nháy trống).
+        assert_eq!(w.current("b").unwrap().effects.opacity, 60);
         w.thread.picture = None;
         assert_eq!(w.current("a").unwrap().effects.opacity, 60);
         w.thread.loading = true;
-        assert!(w.current("a").is_none());
+        // Trong lúc đang nạp nền riêng vẫn giữ nền chung 60 để tránh chớp nền trống 60ms.
+        assert_eq!(w.current("a").unwrap().effects.opacity, 60);
         assert!(w.preview(&Editor::default()).is_none());
     }
 

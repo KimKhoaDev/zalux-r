@@ -848,11 +848,14 @@ impl ContactsPaneView {
             )
         } else {
             let items_rc = self.cached_friends.clone();
+            let total_friends_items = items_rc.len();
+            let mobile_pad = self.store.read(cx).mobile_layout;
             let store_item = self.store.clone();
             let vlist = list(self.friends_list_state.clone(), move |ix, _window, cx| {
                 let Some(entry) = items_rc.get(ix) else {
                     return div().into_any_element();
                 };
+                let is_last_mobile = mobile_pad && ix + 1 == total_friends_items;
                 match entry {
                     FriendListItem::Letter(letter) => div()
                         .w_full()
@@ -904,6 +907,7 @@ impl ContactsPaneView {
                             .w_full()
                             .px(px(14.0))
                             .py(px(3.5))
+                            .when(is_last_mobile, |d| d.pb(px(88.0)))
                             .child(
                                 div()
                                     .id(ElementId::Name(SharedString::from(format!(
@@ -1142,8 +1146,12 @@ impl ContactsPaneView {
             )
         } else {
             let groups_rc = self.cached_groups.clone();
+            let mobile_pad = self.store.read(cx).mobile_layout;
             let store_item = self.store.clone();
-            let vlist = uniform_list("contacts-groups-list", groups_len, move |range, _window, cx| {
+            let vlist = uniform_list(
+                "contacts-groups-list",
+                groups_len + usize::from(mobile_pad),
+                move |range, _window, cx| {
                 range
                     .map(|ix| {
                 let Some(g) = groups_rc.get(ix) else {
@@ -1709,14 +1717,20 @@ impl ContactsPaneView {
         let sent = s.sent_reqs.clone();
 
         let vw = logical(window.viewport_size().width);
-        let side_w = if vw > 100.0 && vw < 900.0 {
+        let is_mobile_req = vw > 100.0 && vw < crate::ui::MOBILE_BP as f32;
+        let side_w = if is_mobile_req {
             0.0
         } else if vw > 100.0 && vw < 1060.0 {
             286.0
         } else {
             320.0
         };
-        let pane_w = if vw > 100.0 { (vw - 64.0 - side_w).max(280.0) } else { 780.0 };
+        let rail_w = if is_mobile_req { 0.0 } else { 64.0 };
+        let pane_w = if vw > 100.0 {
+            (vw - rail_w - side_w).max(280.0)
+        } else {
+            780.0
+        };
         let compact_cards = pane_w < 620.0;
         let card_w = if compact_cards {
             (pane_w - 32.0).clamp(240.0, 560.0)
@@ -2317,6 +2331,9 @@ impl ContactsPaneView {
             }
             scroller = scroller.child(sg_sec);
         }
+        if is_mobile_req {
+            scroller = scroller.child(div().h(px(88.0)).flex_shrink_0());
+        }
 
         div()
             .relative()
@@ -2336,11 +2353,17 @@ impl ContactsPaneView {
     }
 
     fn render_phone_tab(&self, pal: Palette, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let mobile_pb = if self.store.read(cx).mobile_layout {
+            96.0
+        } else {
+            20.0
+        };
         div()
             .id("phone-find-scroll")
             .flex_1()
             .overflow_y_scroll()
             .p(px(20.0))
+            .pb(px(mobile_pb))
             .child(
                 div()
                     .w_full()
