@@ -277,12 +277,16 @@ fn input(store: &Entity<AppStore>, key: &str, cx: &mut App) {
             "escape" if !l.locked() => l.enter(Mode::Ready),
             "backspace" => {
                 l.input.pop();
+                l.max_shake_seq = 0;
             }
-            k if k.len() == 1
-                && k.as_bytes()[0].is_ascii_digit()
-                && l.input.len() < app_lock::MAX_PIN =>
-            {
-                l.input.push_str(k)
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => {
+                if l.input.len() < app_lock::MAX_PIN {
+                    l.input.push_str(k);
+                    l.max_shake_seq = 0;
+                } else {
+                    // Đã đủ 8 số: tăng nhịp rung mỗi lần gõ thêm.
+                    l.max_shake_seq = l.max_shake_seq.wrapping_add(1).max(1);
+                }
             }
             _ => return,
         }
@@ -581,6 +585,17 @@ pub fn render(
                     Animation::new(Duration::from_millis(340)).with_easing(|d: f32| d),
                     |el, d| {
                         let dx = (d * 4.0 * std::f32::consts::PI).sin() * 9.0 * (1.0 - d);
+                        el.ml(px(dx))
+                    },
+                )
+                .into_any_element()
+        } else if l.max_shake_seq > 0 {
+            dots_row
+                .with_animation(
+                    ("al-max-shake", l.max_shake_seq),
+                    Animation::new(Duration::from_millis(240)).with_easing(|d: f32| d),
+                    |el, d| {
+                        let dx = (d * 3.0 * std::f32::consts::PI).sin() * 7.5 * (1.0 - d);
                         el.ml(px(dx))
                     },
                 )

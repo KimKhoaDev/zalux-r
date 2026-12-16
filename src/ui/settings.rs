@@ -2265,6 +2265,176 @@ impl SettingsModalView {
                     ),
                 ],
             ))
+            // 3. Hình nền chung: 1 hàng chọn nhanh (Mặc định gạch chéo + 5 mẫu SVG) + nút Chi tiết
+            .child({
+                let (is_default, active_preset, is_custom, wall_busy) = {
+                    let s = self.store.read(cx);
+                    let w = &s.wallpaper;
+                    (
+                        w.common_is_default(),
+                        w.common_preset(),
+                        w.common_is_custom(),
+                        w.common_busy() || !s.logged_in,
+                    )
+                };
+                let st_def = self.store.clone();
+                let def_tip = t(lang, "Mặc định", "Default");
+                let mut wall_swatches = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("set-wall-default")
+                            .size(px(26.0))
+                            .rounded(px(7.0))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(pal.border_strong)
+                            .when(is_default, |d| {
+                                d.border_2().border_color(pal.accent).p(px(1.5))
+                            })
+                            .tooltip(move |window, cx| Tooltip::new(def_tip).build(window, cx))
+                            .when(!wall_busy && !is_default, |d| {
+                                d.cursor_pointer()
+                                    .hover(move |s| s.border_color(pal.accent))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::app::wallpaper::quick_set_common(&st_def, None, cx);
+                                    })
+                            })
+                            .child(crate::ui::wallpaper::default_swatch_graphic(
+                                if is_default { 4.5 } else { 6.0 },
+                            )),
+                    );
+
+                for (i, preset) in crate::app::wallpaper::Preset::ALL.into_iter().enumerate() {
+                    let selected = active_preset == Some(preset);
+                    let tip = crate::ui::wallpaper::preset_title(preset, lang);
+                    let st_p = self.store.clone();
+                    wall_swatches = wall_swatches.child(
+                        div()
+                            .id(("set-wall-preset", i))
+                            .size(px(26.0))
+                            .rounded(px(7.0))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(pal.border_strong)
+                            .when(selected, |d| {
+                                d.border_2().border_color(pal.accent).p(px(1.5))
+                            })
+                            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                            .when(!wall_busy && !selected, |d| {
+                                d.cursor_pointer()
+                                    .hover(move |s| s.border_color(pal.accent))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::app::wallpaper::quick_set_common(
+                                            &st_p,
+                                            Some(preset),
+                                            cx,
+                                        );
+                                    })
+                            })
+                            .child(
+                                img(crate::ui::wallpaper::preset_thumb(i))
+                                    .size_full()
+                                    .rounded(px(if selected { 4.5 } else { 6.0 }))
+                                    .object_fit(ObjectFit::Cover),
+                            ),
+                    );
+                }
+
+                div()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(pal.line_soft)
+                    .px(px(12.0))
+                    .py(px(5.5))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .size(px(26.0))
+                                    .rounded(px(7.5))
+                                    .bg(pal.accent_soft)
+                                    .border_1()
+                                    .border_color(pal.accent_border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .child(icon(IconKind::Image, 14.0, pal.accent_fg)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.text)
+                                    .child(t(lang, "Hình nền", "Wallpaper")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(282.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(wall_swatches)
+                            .child(
+                                div()
+                                    .id("set-wallpaper")
+                                    .h(px(28.0))
+                                    .px(px(8.5))
+                                    .rounded(px(8.0))
+                                    .bg(pal.surface2)
+                                    .border_1()
+                                    .border_color(if is_custom {
+                                        pal.accent
+                                    } else {
+                                        pal.border
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .flex_shrink_0()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.text2)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(pal.surface3)
+                                            .border_color(pal.border_strong)
+                                            .text_color(pal.text)
+                                    })
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(t(
+                                            lang,
+                                            "Tuỳ chỉnh ảnh nền, độ đậm, độ sáng & làm mờ",
+                                            "Customize image, opacity, brightness & blur",
+                                        ))
+                                        .build(window, cx)
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::app::wallpaper::open(&st_wallpaper, None, cx);
+                                    })
+                                    .child(icon(IconKind::Settings, 13.0, pal.accent_fg))
+                                    .child(t(lang, "Chi tiết", "Details")),
+                            ),
+                    )
+            })
             // 3. Phông chữ giao diện dạng Dropdown popup nổi gọn gàng (cùng bề rộng với nút chọn, không đẩy bố cục)
             .child({
                 let font_choices: [(&'static str, &'static str); 3] = [
@@ -3205,39 +3375,10 @@ impl SettingsModalView {
             .flex()
             .flex_col()
             .gap(px(4.5))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(section_title(
-                        t(lang, "Giao diện & hiển thị", "Appearance & display"),
-                        pal,
-                    ))
-                    .child(
-                        div()
-                            .id("set-wallpaper")
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .h(px(26.0))
-                            .px(px(9.0))
-                            .rounded(px(7.5))
-                            .bg(pal.surface2)
-                            .border_1()
-                            .border_color(pal.border)
-                            .cursor_pointer()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.accent_fg)
-                            .hover(move |s| s.bg(pal.surface3).border_color(pal.border_strong))
-                            .child(icon(IconKind::Image, 13.0, pal.accent_fg))
-                            .child(t(lang, "Hình nền", "Wallpaper"))
-                            .on_click(move |_, _, cx| {
-                                crate::app::wallpaper::open(&st_wallpaper, None, cx);
-                            }),
-                    ),
-            )
+            .child(section_title(
+                t(lang, "Giao diện & hiển thị", "Appearance & display"),
+                pal,
+            ))
             .child(appearance_group)
             .child(
                 div()
