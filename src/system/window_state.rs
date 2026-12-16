@@ -100,7 +100,7 @@ pub struct ShellSettings {
     pub lang: String,
     /// Cỡ chữ tin nhắn: `"sm"` | `"md"` | `"lg"`.
     pub font_size: String,
-    /// Phông chữ giao diện: `"system"` (mặc định OS sắc nét như Chrome) | `"inter"` | `"be_vietnam_pro"`.
+    /// Phông chữ giao diện: `"system"` (mặc định OS sắc nét như Chrome) | `"inter"` | `"be_vietnam_pro"` | `"custom:<sha256>"`.
     pub font_family: String,
     /// Nhấn Enter để gửi (`false` → Ctrl+Enter gửi, Enter xuống dòng).
     pub send_on_enter: bool,
@@ -240,6 +240,11 @@ impl Default for ShellSettings {
     }
 }
 
+fn valid_font_family(key: &str) -> bool {
+    matches!(key, "system" | "inter" | "be_vietnam_pro")
+        || crate::ui::theme::custom_font::is_custom(key)
+}
+
 impl ShellSettings {
     /// Đếm số lớp bảo vệ riêng tư đang bật (0..=3).
     pub fn privacy_count(&self) -> usize {
@@ -323,7 +328,7 @@ impl ShellSettings {
                 }
                 "font_family" => {
                     if let Some(s) = v.as_str() {
-                        if matches!(s, "system" | "inter" | "be_vietnam_pro") {
+                        if valid_font_family(s) {
                             out.font_family = s.to_string();
                         }
                     }
@@ -556,7 +561,7 @@ impl ShellSettings {
         if !matches!(self.font_size.as_str(), "sm" | "md" | "lg") {
             self.font_size = "md".to_string();
         }
-        if !matches!(self.font_family.as_str(), "system" | "inter" | "be_vietnam_pro") {
+        if !valid_font_family(&self.font_family) {
             self.font_family = "system".to_string();
         }
         if let Some(rgb) = crate::ui::theme::parse_hex_rgb(&self.primary_color) {
@@ -1163,6 +1168,24 @@ mod tests {
         assert_eq!(v["quick_reply_enabled"], true);
         let back: ShellSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn custom_font_roundtrips_and_rejects_paths_in_settings() {
+        let dir = temp_dir("custom-font");
+        let key = format!("custom:{}", "ab".repeat(32));
+        let custom = ShellSettings::default()
+            .merged_with_patch(&serde_json::json!({ "font_family": key }));
+        save_shell_settings(&dir, &custom);
+        let loaded = load_shell_settings(&dir);
+        assert_eq!(loaded.font_family, key);
+        let invalid = loaded.merged_with_patch(&serde_json::json!({ "font_family": "../font.ttf" }));
+        assert_eq!(invalid.font_family, key);
+        assert!(!valid_font_family("custom:../../font.ttf"));
+        assert!(valid_font_family("custom"));
+        let reset = loaded.merged_with_patch(&serde_json::json!({ "font_family": "system" }));
+        assert_eq!(reset.font_family, "system");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

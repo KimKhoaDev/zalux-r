@@ -28,6 +28,7 @@ base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
 ring = "0.17"
 sha2 = "0.10"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 semver = "1"
 time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
 tracing = "0.1"
