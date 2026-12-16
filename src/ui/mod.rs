@@ -910,12 +910,23 @@ impl RootShell {
         }
 
         if ctrl_or_cmd && !shift && key.eq_ignore_ascii_case("b") {
-            let (logged_in, compact, drawer_open) = {
+            let (logged_in, is_mobile, rail_tab, has_active, compact, drawer_open) = {
                 let s = self.store.read(cx);
-                (s.logged_in, s.compact_layout, s.collapsed_drawer_open)
+                (
+                    s.logged_in,
+                    s.mobile_layout,
+                    s.rail_tab,
+                    s.active.is_some(),
+                    s.compact_layout,
+                    s.collapsed_drawer_open,
+                )
             };
             if logged_in {
-                if compact {
+                if is_mobile {
+                    if rail_tab == 0 && has_active {
+                        self.mobile_back_to_list(cx);
+                    }
+                } else if compact {
                     if drawer_open {
                         self.begin_close_floating_drawer(cx);
                     } else {
@@ -1829,6 +1840,9 @@ impl Render for RootShell {
                 self.sidebar.clone().into_any_element()
             };
             let dock_scroll = self.mobile_dock.clone();
+            let st_scroll = self.store.clone();
+            let sb_scroll = self.sidebar.clone();
+            let ct_scroll = self.contacts.clone();
             let pane_wrap = div()
                 .relative()
                 .flex_1()
@@ -1842,11 +1856,24 @@ impl Render for RootShell {
                 })
                 .when(!mobile_chat_open, |d| {
                     d.on_scroll(move |ev: &gpui::ScrollEvent, _, cx| {
+                        let (blocked, tab) = {
+                            let s = st_scroll.read(cx);
+                            (s.side_filter_open || s.has_blocking_modal(), s.rail_tab)
+                        };
+                        if blocked {
+                            return;
+                        }
+                        let can_hide = if tab == 1 {
+                            ct_scroll.read(cx).active_mobile_list_scrollable(cx)
+                        } else {
+                            sb_scroll.read(cx).active_mobile_list_scrollable(cx)
+                        };
                         let dy = match ev.delta {
                             gpui::ScrollDelta::Lines(p) => p.y * 28.0,
                             gpui::ScrollDelta::Pixels(p) => logical(p.y),
                         };
-                        dock_scroll.update(cx, |dock, cx| dock.handle_list_scroll(dy, cx));
+                        dock_scroll
+                            .update(cx, |dock, cx| dock.handle_list_scroll(dy, can_hide, cx));
                     })
                 })
                 .child(view_el);

@@ -162,7 +162,7 @@ fn controls(
     lang: Lang,
 ) -> Div {
     let defaults = Effects::default();
-    let effects = editor.draft.as_ref().map(|p| p.effects).unwrap_or(defaults);
+    let effects = editor.effects;
     let inactive = editor.is_default();
     let disabled = editor.saving || inactive;
 
@@ -190,18 +190,19 @@ fn controls(
             pal,
             lang,
             on_change: Rc::new(move |value, cx| {
-                let Some(draft) = st
+                let Some(current_fx) = st
                     .read(cx)
                     .wallpaper
                     .editor
                     .as_ref()
-                    .and_then(|e| e.draft.as_ref())
+                    .filter(|e| !e.is_default())
+                    .map(|e| e.effects)
                 else {
                     return;
                 };
-                let mut next = draft.effects;
+                let mut next = current_fx;
                 apply(&mut next, value);
-                if next != draft.effects {
+                if next != current_fx {
                     wallpaper::change(&st, Change::Adjust(next), cx);
                 }
             }),

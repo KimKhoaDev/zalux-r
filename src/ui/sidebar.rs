@@ -4673,8 +4673,8 @@ impl SidebarView {
                 if cur_sub != 0 {
                     return;
                 }
-                let max_y = f32::from(scroll_handle_chk.max_offset().y);
-                let cur_y = (-f32::from(scroll_handle_chk.offset().y)).max(0.0);
+                let max_y = logical(scroll_handle_chk.max_offset().y);
+                let cur_y = (-logical(scroll_handle_chk.offset().y)).max(0.0);
                 if max_y > 0.0 && (max_y - cur_y) < 180.0 {
                     let should = {
                         let s = st_lazy.read(cx);
@@ -5443,6 +5443,20 @@ impl SidebarView {
                     )),
             )
             .into_any_element()
+    }
+
+    /// Trả về `true` nếu danh sách đang hiển thị trên mobile thực sự có nội dung cuộn dọc (`max_offset > 1px`).
+    pub fn active_mobile_list_scrollable(&self, cx: &App) -> bool {
+        let s = self.store.read(cx);
+        let max_y = match s.rail_tab {
+            2 => logical(self.notif_scroll.max_offset().y),
+            4 => logical(self.trash_scroll.max_offset().y),
+            _ if s.search_open && !s.search.trim().is_empty() => {
+                logical(self.search_scroll.max_offset().y)
+            }
+            _ => logical(self.thread_scroll.0.borrow().base_handle.max_offset().y),
+        };
+        max_y > 1.0
     }
 
     /// Trả về `true` nếu sidebar đang mở popover cục bộ (xác nhận dọn thùng rác / xoá hẳn).

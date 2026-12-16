@@ -3137,7 +3137,28 @@ fn render_bubble_body(
     if let Some(blocks) = copy_code::blocks(
         store, &msg.text, &msg.mentions, member_index, font_px, inner_text_max_w, pal, idx, cx,
     ) {
-        return blocks;
+        let mut col = div()
+            .max_w(px(inner_text_max_w))
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(blocks);
+        let plain = crate::message_code::prose(&msg.text);
+        if let Some(bank) = parse_bank_syntax(&plain) {
+            col = col.child(render_bank_card(store, &bank, pal, lang, cx));
+        } else if let Some(first_url) = extract_first_url(&plain) {
+            col = col.child(render_link_preview_card(
+                store,
+                &first_url,
+                None,
+                None,
+                None,
+                pal,
+                cx,
+            ));
+        }
+        return col.into_any_element();
     }
 
     // 7. ZStyle / RTF Document (`m.rtf`)
