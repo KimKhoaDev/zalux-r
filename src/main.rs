@@ -69,7 +69,7 @@ fn open_main_window(
     };
     let win_size = size(px(w as f32), px(h as f32));
     let mut bounds = Bounds::centered(None, win_size, cx);
-    if logged_in {
+    if logged_in || boot_win.has_saved_session {
         if let Some((x, y)) = system::saved_chat_window_origin() {
             let monitors: Vec<system::window_state::Rect> = cx
                 .displays()
@@ -132,13 +132,7 @@ fn open_main_window(
         let store_close = store_win.clone();
         window.on_window_should_close(cx, move |window, cx| {
             if store_close.read(cx).logged_in {
-                let vp = window.viewport_size();
-                system::SystemManager::save_window_geometry(
-                    f32::from(vp.width) as f64,
-                    f32::from(vp.height) as f64,
-                    window.is_maximized(),
-                    system::window_origin(window),
-                );
+                system::SystemManager::save_window_geometry(system::window_geometry(window));
             }
             true
         });
@@ -614,13 +608,7 @@ fn main() {
                             let logged_in = store.read(cx).logged_in;
                             let _ = h.update(cx, |_, window, _| {
                                 if logged_in {
-                                    let vp = window.viewport_size();
-                                    system::SystemManager::save_window_geometry(
-                                        f32::from(vp.width) as f64,
-                                        f32::from(vp.height) as f64,
-                                        window.is_maximized(),
-                                        system::window_origin(window),
-                                    );
+                                    system::SystemManager::save_window_geometry(system::window_geometry(window));
                                 }
                                 window.remove_window();
                             });
@@ -666,13 +654,7 @@ fn main() {
                         let logged_in = store.read(cx).logged_in;
                         let _ = h.update(cx, |_, window, _| {
                             if logged_in {
-                                let vp = window.viewport_size();
-                                system::SystemManager::save_window_geometry(
-                                    f32::from(vp.width) as f64,
-                                    f32::from(vp.height) as f64,
-                                    window.is_maximized(),
-                                    system::window_origin(window),
-                                );
+                                system::SystemManager::save_window_geometry(system::window_geometry(window));
                             }
                         });
                     }

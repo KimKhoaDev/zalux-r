@@ -17,6 +17,9 @@ pub struct WindowState {
     pub x: i32,
     #[serde(default)]
     pub y: i32,
+    /// `true` khi `x`/`y` là vị trí thật đã lưu (file cũ không có cờ này → `false`, kể cả khi x = y = 0).
+    #[serde(default)]
+    pub has_position: bool,
     #[serde(default)]
     pub maximized: bool,
     #[serde(default)]
@@ -915,6 +918,7 @@ mod tests {
             height: 800,
             x: 120,
             y: 60,
+            has_position: true,
             maximized: false,
             scale: 1.25,
         };
@@ -992,6 +996,38 @@ mod tests {
     }
 
     #[test]
+    fn chat_layout_gate_accepts_narrow_window_down_to_min_size() {
+        let narrow = WindowState {
+            width: 500,
+            height: 560,
+            ..Default::default()
+        };
+        assert!(narrow.is_chat_layout());
+        let too_narrow = WindowState {
+            width: 499,
+            height: 560,
+            ..Default::default()
+        };
+        assert!(!too_narrow.is_chat_layout());
+    }
+
+    #[test]
+    fn old_state_file_has_no_position_but_origin_state_does() {
+        let old: WindowState =
+            serde_json::from_str(r#"{"width":1180,"height":780,"x":0,"y":0,"maximized":false,"scale":1.0}"#)
+                .unwrap();
+        assert!(!old.has_position);
+        let at_origin = WindowState {
+            width: 1180,
+            height: 780,
+            has_position: true,
+            ..Default::default()
+        };
+        let back: WindowState = serde_json::from_str(&serde_json::to_string(&at_origin).unwrap()).unwrap();
+        assert!(back.has_position && back.x == 0 && back.y == 0);
+    }
+
+    #[test]
     fn position_sanity() {
         let monitors = vec![(0, 0, 1920, 1080), (1920, 0, 1280, 1024)];
         assert!(position_is_sane(100, 50, &monitors));
@@ -1009,6 +1045,7 @@ mod tests {
             height: 1200,
             x: 200,
             y: 100,
+            has_position: true,
             scale: 2.0,
             maximized: false,
         };
@@ -1234,6 +1271,7 @@ mod tests {
             height: 3382,
             x: 0,
             y: 0,
+            has_position: false,
             maximized: false,
             scale: 2.0,
         };

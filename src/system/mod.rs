@@ -122,8 +122,8 @@ impl SystemManager {
         tray::set_window_focused(focused);
     }
 
-    /// Lưu hình học cửa sổ GPUI (logical size & maximized state) — tự bỏ qua nếu là cửa sổ login.
-    pub fn save_window_geometry(width: f64, height: f64, maximized: bool, origin: (f64, f64)) {
+    /// Lưu hình học cửa sổ GPUI (logical size, vị trí & maximized state) — tự bỏ qua nếu là cửa sổ login.
+    pub fn save_window_geometry((width, height, maximized, origin): WindowGeom) {
         if width < 500.0 || height < 560.0 {
             return;
         }
@@ -132,6 +132,7 @@ impl SystemManager {
             height: height.round().max(560.0) as u32,
             x: origin.0.round() as i32,
             y: origin.1.round() as i32,
+            has_position: true,
             scale: 1.0,
             maximized,
         };
@@ -225,17 +226,25 @@ pub fn saved_chat_window_size() -> (f64, f64, bool) {
     }
 }
 
-/// Vị trí (logical) góc trên-trái của cửa sổ; khi đang phóng to là vị trí lúc chưa phóng to.
-pub fn window_origin(window: &gpui::Window) -> (f64, f64) {
-    let o = window.window_bounds().get_bounds().origin;
-    (f32::from(o.x) as f64, f32::from(o.y) as f64)
+/// Hình học cửa sổ: (rộng, cao, đang phóng to, (x, y)), toàn bộ logical.
+pub type WindowGeom = (f64, f64, bool, (f64, f64));
+
+/// Hình học cửa sổ lúc chưa phóng to: `window_bounds()` trả về kích thước/vị trí windowed ngay cả khi
+/// đang phóng to (khác `viewport_size()` là cả màn hình), nên không ghi đè kích thước windowed.
+pub fn window_geometry(window: &gpui::Window) -> WindowGeom {
+    let b = window.window_bounds().get_bounds();
+    (
+        f32::from(b.size.width) as f64,
+        f32::from(b.size.height) as f64,
+        window.is_maximized(),
+        (f32::from(b.origin.x) as f64, f32::from(b.origin.y) as f64),
+    )
 }
 
 /// Vị trí cửa sổ chat đã lưu lần đóng trước. `None` nếu chưa lưu (state cũ không có vị trí).
 pub fn saved_chat_window_origin() -> Option<(f64, f64)> {
     let saved = window_state::load_window_state(&window_state::shell_data_dir());
-    // shortcut: (0,0) coi như "chưa lưu" vì state cũ mặc định 0,0; cửa sổ đúng góc (0,0) sẽ được căn giữa.
-    (saved.is_chat_layout() && (saved.x != 0 || saved.y != 0)).then(|| saved.logical_position())
+    (saved.is_chat_layout() && saved.has_position).then(|| saved.logical_position())
 }
 
 #[derive(Clone, Debug, Default)]
