@@ -4681,9 +4681,10 @@ pub async fn send_file_with_options(
     path: &str,
     caption: &str,
     photo_group: Option<&PhotoGroupMeta>,
+    mentions: Option<&Value>,
 ) -> Result<(), String> {
     let res = core()
-        .send_file_with_options(tid, path, caption, photo_group)
+        .send_file_with_options(tid, path, caption, photo_group, mentions)
         .await
         .map(|_| ());
     if res.is_ok() {

@@ -2610,6 +2610,16 @@ pub fn send_pending_with_caption(
         };
         s.show_toast(msg, false, cx);
     });
+    // #169: mention trong caption (khớp cả alias lẫn tên gốc như tin nhắn chữ).
+    let cap_members = {
+        let s = store.read(cx);
+        (s.group_info.id == tid)
+            .then(|| crate::app::store::members_with_alias_names(&s.group_info.members, &s.user_aliases))
+    };
+    // Media layer chỉ gắn `mentionInfo` khi `desc` không rỗng (đúng ảnh mang caption).
+    let cap_mentions = cap_members
+        .as_ref()
+        .and_then(|m| build_group_mentions_json(caption.trim(), m));
 
     let sess_gen = store.read(cx).session_gen;
     let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<(Result<(), String>, bool)>();
@@ -2650,7 +2660,7 @@ pub fn send_pending_with_caption(
                 if cancel_bg.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
-                let res = api::send_file_with_options(&tid_bg, &path, &cap, pg.as_ref()).await;
+                let res = api::send_file_with_options(&tid_bg, &path, &cap, pg.as_ref(), cap_mentions.as_ref()).await;
                 let _ = done_tx.send((res, cap_attached));
             }
         } else {
@@ -2661,12 +2671,13 @@ pub fn send_pending_with_caption(
                 let tid_i = tid_bg.clone();
                 let tx_i = done_tx.clone();
                 let cancel_i = cancel_bg.clone();
+                let mi = cap_mentions.clone();
                 handles.push(tokio::spawn(async move {
                     let _permit = sem.acquire_owned().await;
                     if cancel_i.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
                     }
-                    let res = api::send_file_with_options(&tid_i, &path, &cap, pg.as_ref()).await;
+                    let res = api::send_file_with_options(&tid_i, &path, &cap, pg.as_ref(), mi.as_ref()).await;
                     let _ = tx_i.send((res, cap_attached));
                 }));
             }
@@ -2723,8 +2734,11 @@ pub fn send_pending_with_caption(
             let mut caption_sent = 0usize;
             for chunk in split_wire_text_chunks(&text) {
                 let tid_cap = tid.clone();
+                let mentions = cap_members
+                    .as_ref()
+                    .and_then(|m| build_group_mentions_json(&chunk, m));
                 let res = spawn_bg(async move {
-                    api::send_text(&tid_cap, &chunk).await
+                    api::send_text_full(&tid_cap, &chunk, None, mentions, None).await
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
@@ -3063,11 +3077,11 @@ pub fn send_text_payload(
         let base_ts = now_ms().max(max_existing_ts.saturating_add(1));
         let mentions = if is_group {
             let members = if s.group_info.id == tid {
-                s.group_info.members.as_slice()
+                crate::app::store::members_with_alias_names(&s.group_info.members, &s.user_aliases)
             } else {
-                &[]
+                Vec::new()
             };
-            build_group_mentions_json(&text, members)
+            build_group_mentions_json(&text, &members)
         } else {
             None
         };
@@ -3671,7 +3685,7 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
                 if cancel_bg.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
-                let res = api::send_file_with_options(&tid_bg, &path, "", pg.as_ref()).await;
+                let res = api::send_file_with_options(&tid_bg, &path, "", pg.as_ref(), None).await;
                 let _ = done_tx.send(res);
             }
         } else {
@@ -3687,7 +3701,7 @@ pub fn send_files_now(store: Entity<AppStore>, paths: Vec<String>, cx: &mut App)
                     if cancel_i.load(std::sync::atomic::Ordering::Relaxed) {
                         return;
                     }
-                    let res = api::send_file_with_options(&tid_i, &path, "", pg.as_ref()).await;
+                    let res = api::send_file_with_options(&tid_i, &path, "", pg.as_ref(), None).await;
                     let _ = tx_i.send(res);
                 }));
             }
@@ -8150,6 +8164,23 @@ mod mention_tests {
         assert_eq!(arr[1]["uid"], "222");
         assert_eq!(arr[1]["type"], 0);
         assert_eq!(arr[1]["len"], "@Nguyễn Toàn".encode_utf16().count());
+    }
+
+    #[test]
+    fn alias_and_real_name_mentions_both_resolve_to_member_uid() {
+        let members = vec![GroupMember {
+            uid: "333".into(),
+            name: "Bảo Uyên Misa".into(),
+            ..Default::default()
+        }];
+        let aliases = std::collections::HashMap::from([("333".to_string(), "Bảo Uyên Misa D-1616".to_string())]);
+        let all = crate::app::store::members_with_alias_names(&members, &aliases);
+        // Alias dài hơn tên gốc: phải khớp trọn alias, không cắt ở tên gốc.
+        let res = build_group_mentions_json("@Bảo Uyên Misa D-1616 ơi", &all).expect("alias mention");
+        assert_eq!(res[0]["uid"], "333");
+        assert_eq!(res[0]["len"], "@Bảo Uyên Misa D-1616".encode_utf16().count());
+        let res = build_group_mentions_json("@Bảo Uyên Misa ơi", &all).expect("real-name mention");
+        assert_eq!(res[0]["len"], "@Bảo Uyên Misa".encode_utf16().count());
     }
 
     #[test]

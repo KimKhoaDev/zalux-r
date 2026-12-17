@@ -1615,18 +1615,20 @@ impl AppCore {
         path: &str,
         caption: &str,
     ) -> Result<Value, String> {
-        self.send_file_with_options(thread_id, path, caption, None).await
+        self.send_file_with_options(thread_id, path, caption, None, None).await
     }
 
-    /// Gửi ảnh/tệp kèm chú thích và tuỳ chọn metadata gom cụm ảnh (`PhotoGroupMeta`).
+    /// Gửi ảnh/tệp kèm chú thích, metadata gom cụm ảnh (`PhotoGroupMeta`) và `mentionInfo`
+    /// cho caption ảnh đơn trong nhóm.
     pub async fn send_file_with_options(
         &self,
         thread_id: &str,
         path: &str,
         caption: &str,
         photo_group: Option<&PhotoGroupMeta>,
+        mentions: Option<&Value>,
     ) -> Result<Value, String> {
-        self.send_file_internal(thread_id, path, caption, photo_group, None)
+        self.send_file_internal(thread_id, path, caption, photo_group, None, mentions)
             .await
     }
 
@@ -1637,7 +1639,7 @@ impl AppCore {
         zip_path: &str,
         folder: &FolderSendMeta,
     ) -> Result<Value, String> {
-        self.send_file_internal(thread_id, zip_path, "", None, Some(folder))
+        self.send_file_internal(thread_id, zip_path, "", None, Some(folder), None)
             .await
     }
 
@@ -1648,6 +1650,7 @@ impl AppCore {
         caption: &str,
         photo_group: Option<&PhotoGroupMeta>,
         folder: Option<&FolderSendMeta>,
+        mentions: Option<&Value>,
     ) -> Result<Value, String> {
         let p = std::path::PathBuf::from(path);
         let p_plan = p.clone();
@@ -1667,6 +1670,7 @@ impl AppCore {
             caption,
             photo_group,
             folder,
+            mentions,
         )
         .await
     }
@@ -1838,6 +1842,7 @@ impl AppCore {
         caption: &str,
         photo_group: Option<&PhotoGroupMeta>,
         folder: Option<&FolderSendMeta>,
+        mentions: Option<&Value>,
     ) -> Result<Value, String> {
         let is_group = self.is_group(thread_id);
         let base = if is_group { "/api/group" } else { "/api/message" };
@@ -1884,6 +1889,10 @@ impl AppCore {
                     p["extMsgProp"] = json!(
                         json!({"groupMediaMsg": {"groupLayoutId": pg.group_layout_id}}).to_string()
                     );
+                }
+                // #169: tag trong caption ảnh đơn nhóm (đối chiếu zca-js `mentionInfo`).
+                if let Some(m) = mentions.filter(|_| is_group && !desc.is_empty()) {
+                    p["mentionInfo"] = json!(m.to_string());
                 }
                 if is_group {
                     p["grid"] = json!(thread_id);
