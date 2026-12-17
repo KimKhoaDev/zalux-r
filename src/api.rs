@@ -3581,7 +3581,7 @@ pub async fn save_media_to_cloud(cloud_id: &str, url: &str, filename: &str) -> R
     if res.is_ok() {
         invalidate_thread_msg_cache(cloud_id);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -4562,6 +4562,48 @@ pub async fn set_alias(uid: &str, alias: &str) -> Result<(), String> {
 
 pub use zalo_app::media::{FolderSendMeta, PhotoGroupMeta};
 
+/// Định dạng thông báo vượt dung lượng theo MB nhị phân khớp `fmt_size`:
+/// làm tròn 2 chữ số, nhưng khi hai vế bằng nhau thì mở rộng 6 chữ số (kế thừa PR #104).
+fn format_file_too_large(size: u64, limit: u64, lang: crate::i18n::Lang) -> String {
+    const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
+    const DISPLAY_DECIMALS: usize = 2;
+    const BYTE_DECIMALS: usize = 6;
+    let size_mb = size as f64 / BYTES_PER_MB;
+    let limit_mb = limit as f64 / BYTES_PER_MB;
+    let precision = if format!("{size_mb:.DISPLAY_DECIMALS$}") == format!("{limit_mb:.DISPLAY_DECIMALS$}") {
+        BYTE_DECIMALS
+    } else {
+        DISPLAY_DECIMALS
+    };
+    match lang {
+        crate::i18n::Lang::Vi => format!(
+            "Tệp quá lớn ({size_mb:.precision$} MB). Giới hạn cho loại tệp này là {limit_mb:.precision$} MB."
+        ),
+        crate::i18n::Lang::En => format!(
+            "File too large ({size_mb:.precision$} MB). The limit for this file type is {limit_mb:.precision$} MB."
+        ),
+    }
+}
+
+/// Dịch mã lỗi cấu trúc `file_too_large:{size}:{limit}` của backend `zalo-app`
+/// sang thông báo i18n tại facade; lỗi khác giữ nguyên văn.
+fn localize_send_error_for(err: String, lang: crate::i18n::Lang) -> String {
+    let Some(rest) = err.strip_prefix(zalo_app::media::FILE_TOO_LARGE_PREFIX) else {
+        return err;
+    };
+    let Some((size_s, limit_s)) = rest.split_once(':') else {
+        return err;
+    };
+    match (size_s.parse::<u64>(), limit_s.parse::<u64>()) {
+        (Ok(size), Ok(limit)) => format_file_too_large(size, limit, lang),
+        _ => err,
+    }
+}
+
+fn localize_send_error(err: String) -> String {
+    localize_send_error_for(err, crate::i18n::current())
+}
+
 pub async fn send_folder(
     tid: &str,
     zip_path: &str,
@@ -4571,7 +4613,7 @@ pub async fn send_folder(
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file(tid: &str, path: &str) -> Result<(), String> {
@@ -4579,7 +4621,7 @@ pub async fn send_file(tid: &str, path: &str) -> Result<(), String> {
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file_with_caption(tid: &str, path: &str, caption: &str) -> Result<(), String> {
@@ -4587,7 +4629,7 @@ pub async fn send_file_with_caption(tid: &str, path: &str, caption: &str) -> Res
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file_with_options(
@@ -4603,7 +4645,7 @@ pub async fn send_file_with_options(
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 /// Nhận diện tin nhắn thư mục chuẩn Zalo PC trong `params` của `share.file` (`fType == 2` hoặc
@@ -10546,5 +10588,33 @@ mod tests {
         let att_zip = m_zip.attachment.expect("zip attachment");
         assert!(!att_zip.is_folder);
         assert_eq!(att_zip.file_count, 0);
+    }
+
+    #[test]
+    fn file_too_large_error_is_localized_at_facade() {
+        use crate::i18n::Lang;
+        // Vượt nhẹ trần ảnh 10 MiB: 2 chữ số bằng nhau -> mở rộng 6 chữ số (PR #104).
+        assert_eq!(
+            localize_send_error_for("file_too_large:10485761:10485760".into(), Lang::Vi),
+            "Tệp quá lớn (10.000001 MB). Giới hạn cho loại tệp này là 10.000000 MB."
+        );
+        assert_eq!(
+            localize_send_error_for("file_too_large:10485761:10485760".into(), Lang::En),
+            "File too large (10.000001 MB). The limit for this file type is 10.000000 MB."
+        );
+        // Vượt xa: 2 chữ số thập phân MB nhị phân.
+        assert_eq!(
+            localize_send_error_for("file_too_large:15500000:10485760".into(), Lang::En),
+            "File too large (14.78 MB). The limit for this file type is 10.00 MB."
+        );
+        // Lỗi khác (và mã hỏng) giữ nguyên văn.
+        assert_eq!(
+            localize_send_error_for("đăng nhập trước đã bạn ơi".into(), Lang::En),
+            "đăng nhập trước đã bạn ơi"
+        );
+        assert_eq!(
+            localize_send_error_for("file_too_large:abc:def".into(), Lang::Vi),
+            "file_too_large:abc:def"
+        );
     }
 }
