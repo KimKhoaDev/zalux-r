@@ -764,7 +764,7 @@ mod platform {
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
         };
         use windows::Win32::UI::Shell::ITaskbarList3;
-        use windows_core::GUID;
+        use windows::core::GUID;
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         const CLSID_TASKBARLIST: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
         let tb: ITaskbarList3 = unsafe {
@@ -789,7 +789,7 @@ mod platform {
             return;
         }
         let lbl = badge_label(total);
-        let hwnd_raw = hwnd.0 as usize;
+        let hwnd_raw = hwnd as usize;
         if *applied_hwnd == hwnd_raw && *applied_label == lbl {
             return;
         }
@@ -804,19 +804,19 @@ mod platform {
             }
             *applied_label = lbl.clone();
         }
-        let hwnd_w = windows::Win32::Foundation::HWND(hwnd.0);
+        let hwnd_w = windows::Win32::Foundation::HWND(hwnd);
         if lbl.is_empty() {
             let _ = tb.SetOverlayIcon(
                 hwnd_w,
                 windows::Win32::UI::WindowsAndMessaging::HICON(ptr::null_mut()),
-                windows_core::PCWSTR::null(),
+                windows::core::PCWSTR::null(),
             );
         } else {
             let tip = wide_nul(&lbl);
             let _ = tb.SetOverlayIcon(
                 hwnd_w,
-                windows::Win32::UI::WindowsAndMessaging::HICON(cached_icon.0),
-                windows_core::PCWSTR(tip.as_ptr()),
+                windows::Win32::UI::WindowsAndMessaging::HICON(*cached_icon),
+                windows::core::PCWSTR(tip.as_ptr()),
             );
         }
         *applied_hwnd = hwnd_raw;
