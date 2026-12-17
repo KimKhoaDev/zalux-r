@@ -3581,7 +3581,7 @@ pub async fn save_media_to_cloud(cloud_id: &str, url: &str, filename: &str) -> R
     if res.is_ok() {
         invalidate_thread_msg_cache(cloud_id);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -4562,6 +4562,48 @@ pub async fn set_alias(uid: &str, alias: &str) -> Result<(), String> {
 
 pub use zalo_app::media::{FolderSendMeta, PhotoGroupMeta};
 
+/// Định dạng thông báo vượt dung lượng theo MB nhị phân khớp `fmt_size`:
+/// làm tròn 2 chữ số, nhưng khi hai vế bằng nhau thì mở rộng 6 chữ số (kế thừa PR #104).
+fn format_file_too_large(size: u64, limit: u64, lang: crate::i18n::Lang) -> String {
+    const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
+    const DISPLAY_DECIMALS: usize = 2;
+    const BYTE_DECIMALS: usize = 6;
+    let size_mb = size as f64 / BYTES_PER_MB;
+    let limit_mb = limit as f64 / BYTES_PER_MB;
+    let precision = if format!("{size_mb:.DISPLAY_DECIMALS$}") == format!("{limit_mb:.DISPLAY_DECIMALS$}") {
+        BYTE_DECIMALS
+    } else {
+        DISPLAY_DECIMALS
+    };
+    match lang {
+        crate::i18n::Lang::Vi => format!(
+            "Tệp quá lớn ({size_mb:.precision$} MB). Giới hạn cho loại tệp này là {limit_mb:.precision$} MB."
+        ),
+        crate::i18n::Lang::En => format!(
+            "File too large ({size_mb:.precision$} MB). The limit for this file type is {limit_mb:.precision$} MB."
+        ),
+    }
+}
+
+/// Dịch mã lỗi cấu trúc `file_too_large:{size}:{limit}` của backend `zalo-app`
+/// sang thông báo i18n tại facade; lỗi khác giữ nguyên văn.
+fn localize_send_error_for(err: String, lang: crate::i18n::Lang) -> String {
+    let Some(rest) = err.strip_prefix(zalo_app::media::FILE_TOO_LARGE_PREFIX) else {
+        return err;
+    };
+    let Some((size_s, limit_s)) = rest.split_once(':') else {
+        return err;
+    };
+    match (size_s.parse::<u64>(), limit_s.parse::<u64>()) {
+        (Ok(size), Ok(limit)) => format_file_too_large(size, limit, lang),
+        _ => err,
+    }
+}
+
+fn localize_send_error(err: String) -> String {
+    localize_send_error_for(err, crate::i18n::current())
+}
+
 pub async fn send_folder(
     tid: &str,
     zip_path: &str,
@@ -4571,7 +4613,7 @@ pub async fn send_folder(
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file(tid: &str, path: &str) -> Result<(), String> {
@@ -4579,7 +4621,7 @@ pub async fn send_file(tid: &str, path: &str) -> Result<(), String> {
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file_with_caption(tid: &str, path: &str, caption: &str) -> Result<(), String> {
@@ -4587,7 +4629,7 @@ pub async fn send_file_with_caption(tid: &str, path: &str, caption: &str) -> Res
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 pub async fn send_file_with_options(
@@ -4603,7 +4645,7 @@ pub async fn send_file_with_options(
     if res.is_ok() {
         invalidate_thread_msg_cache(tid);
     }
-    res
+    res.map_err(localize_send_error)
 }
 
 /// Nhận diện tin nhắn thư mục chuẩn Zalo PC trong `params` của `share.file` (`fType == 2` hoặc
@@ -5567,6 +5609,77 @@ pub fn lightbox_window_bounds() -> Option<(f32, f32, f32, f32, bool)> {
 pub fn save_lightbox_window_bounds(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
     let v = json!({"x": x, "y": y, "w": w, "h": h, "maximized": maximized});
     core().db.set_setting("lightbox_window", &v.to_string());
+}
+
+/// Thông tin nhóm xem trước từ link mời công khai (`/api/group/link/ginfo`, #122).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroupLinkInfo {
+    pub group_id: String,
+    pub global_id: String,
+    pub name: String,
+    pub desc: String,
+    pub avatar: String,
+    pub full_avatar: String,
+    pub total_member: i64,
+}
+
+fn parse_group_link_info(v: &Value) -> GroupLinkInfo {
+    GroupLinkInfo {
+        group_id: str_of(v, "groupId"),
+        global_id: str_of(v, "globalId"),
+        name: str_of(v, "name"),
+        desc: str_of(v, "desc"),
+        avatar: str_of(v, "avt"),
+        full_avatar: str_of(v, "fullAvt"),
+        total_member: num_of(v, "totalMember"),
+    }
+}
+
+/// Giải mã một globalId 32 ký tự sang uid số (rỗng nếu không giải được).
+pub async fn decrypt_global_id(gid: &str) -> String {
+    core()
+        .decrypt_global_ids(&[gid.to_string()])
+        .await
+        .get(gid)
+        .cloned()
+        .unwrap_or_default()
+}
+
+pub async fn group_link_info(link: &str) -> Result<GroupLinkInfo, String> {
+    let v = core().group_link_info(link).await?;
+    Ok(parse_group_link_info(&v))
+}
+
+/// Tham gia nhóm qua link mời; trả `error_code` từ server
+/// (0 = thành công, 240 = nhóm bật phê duyệt, 178 = đã là thành viên).
+pub async fn join_group_by_link(link: &str) -> Result<i64, String> {
+    let v = core().join_group_by_link(link).await?;
+    Ok(v.get("error_code").and_then(Value::as_i64).unwrap_or(0))
+}
+
+/// Mã mời nếu `url` là link tham gia nhóm Zalo (`zalo.me/g/<code>`), để mở
+/// xem trước trong app thay vì trình duyệt (#122). Chấp nhận cả dạng thiếu scheme.
+pub fn group_invite_link_code(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let after_host = rest
+        .strip_prefix("zalo.me/")
+        .or_else(|| rest.strip_prefix("www.zalo.me/"))?;
+    let code = after_host.strip_prefix("g/")?;
+    let code = code
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if code.is_empty() {
+        None
+    } else {
+        Some(code)
+    }
 }
 
 pub async fn update_group_settings(gid: &str, settings: &GroupSettings) -> Result<(), String> {
@@ -8590,10 +8703,68 @@ pub fn is_e2ee_ciphertext(s: &str) -> bool {
         && ((b2 == 0x0a && b3 == 0x21) || (b2 == 0x08 && decoded.len() >= 64))
 }
 
+/// Nhận diện cờ wire E2EE trong JSON gốc của tin nhắn:
+/// `e2eeStatus > 0`, `e2ee == true`, khoá `e2eeExt`, `isE2EE == 1`, hoặc type
+/// `chat.e2ee.replace` — kể cả khi payload nằm trong `params` dạng chuỗi JSON.
+fn raw_indicates_e2ee(raw: &str) -> bool {
+    if raw.is_empty() || !(raw.contains("e2ee") || raw.contains("E2EE")) {
+        return false;
+    }
+    fn check(v: &Value, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        match v {
+            Value::Object(map) => {
+                if map
+                    .get("e2eeStatus")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|n| n > 0)
+                {
+                    return true;
+                }
+                if map.get("e2ee").and_then(Value::as_bool) == Some(true) {
+                    return true;
+                }
+                if map.contains_key("e2eeExt") {
+                    return true;
+                }
+                if map.get("isE2EE").and_then(Value::as_i64) == Some(1) {
+                    return true;
+                }
+                if ["type", "msgType", "msg_type"].iter().any(|k| {
+                    map.get(*k).and_then(Value::as_str) == Some("chat.e2ee.replace")
+                }) {
+                    return true;
+                }
+                map.values().any(|x| check(x, depth + 1))
+            }
+            Value::Array(arr) => arr.iter().any(|x| check(x, depth + 1)),
+            Value::String(s) => {
+                if s.contains("chat.e2ee.replace") {
+                    return true;
+                }
+                match serde_json::from_str::<Value>(s) {
+                    Ok(inner) => check(&inner, depth + 1),
+                    Err(_) => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v) => check(&v, 0),
+        Err(_) => raw.contains("chat.e2ee.replace"),
+    }
+}
+
 /// Kiểm tra tin nhắn có chứa payload mã hoá đầu cuối (E2EE) chưa giải mã được hay không
 /// (áp dụng cho cả tin chữ lẫn tệp/ảnh E2EE).
 pub fn is_e2ee_message(m: &Message) -> bool {
     if is_e2ee_ciphertext(&m.text) {
+        return true;
+    }
+    if raw_indicates_e2ee(&m.raw) {
         return true;
     }
     if let Some(att) = m.attachment.as_ref() {
@@ -8759,6 +8930,26 @@ pub fn reaction_emoji(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_invite_link_code_matches_zalo_me_g_only() {
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/abc123XYZ"),
+            Some("abc123XYZ".into())
+        );
+        assert_eq!(
+            group_invite_link_code("zalo.me/g/xyz789?from=chat"),
+            Some("xyz789".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://www.zalo.me/g/code42/extra"),
+            Some("code42".into())
+        );
+        assert_eq!(group_invite_link_code("https://zalo.me/g/"), None);
+        assert_eq!(group_invite_link_code("https://example.com/g/abc"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/someuser"), None);
+        assert_eq!(group_invite_link_code("not a url"), None);
+    }
 
     #[test]
     fn sort_threads_giu_thu_tu_ghim_va_tin_moi_nhat() {
@@ -10486,6 +10677,42 @@ mod tests {
     }
 
     #[test]
+    fn e2ee_message_detector_matches_wire_flags_in_raw() {
+        let cases = [
+            r#"{"e2eeStatus":1,"text":""}"#,
+            r#"{"e2ee":true}"#,
+            r#"{"e2eeExt":{"k":1}}"#,
+            r#"{"isE2EE":1}"#,
+            r#"{"type":"chat.e2ee.replace"}"#,
+            r#"{"params":"{\"e2eeStatus\":2}"}"#,
+            r#"{"content":{"type":"chat.e2ee.replace"}}"#,
+        ];
+        for raw in cases {
+            let m = Message {
+                raw: raw.to_string(),
+                ..Default::default()
+            };
+            assert!(is_e2ee_message(&m), "phải nhận diện cờ wire: {raw}");
+            assert_eq!(preview_text(&m), "[Tin nhắn mã hoá đầu cuối]");
+        }
+        // Raw thường không chứa cờ e2ee -> không dương tính giả.
+        for raw in [
+            r#"{"text":"chào bạn","action":"webchat"}"#,
+            r#"{"e2eeStatus":0}"#,
+            r#"{"e2ee":false}"#,
+            r#"{"isE2EE":0}"#,
+            "not json at all",
+        ] {
+            let m = Message {
+                raw: raw.to_string(),
+                text: "chào bạn".into(),
+                ..Default::default()
+            };
+            assert!(!is_e2ee_message(&m), "không được dương tính giả: {raw}");
+        }
+    }
+
+    #[test]
     fn composer_emoji_spans_inline_rules() {
         let mut map = HashMap::new();
         for (code, pos) in [
@@ -10574,5 +10801,33 @@ mod tests {
         let att_zip = m_zip.attachment.expect("zip attachment");
         assert!(!att_zip.is_folder);
         assert_eq!(att_zip.file_count, 0);
+    }
+
+    #[test]
+    fn file_too_large_error_is_localized_at_facade() {
+        use crate::i18n::Lang;
+        // Vượt nhẹ trần ảnh 10 MiB: 2 chữ số bằng nhau -> mở rộng 6 chữ số (PR #104).
+        assert_eq!(
+            localize_send_error_for("file_too_large:10485761:10485760".into(), Lang::Vi),
+            "Tệp quá lớn (10.000001 MB). Giới hạn cho loại tệp này là 10.000000 MB."
+        );
+        assert_eq!(
+            localize_send_error_for("file_too_large:10485761:10485760".into(), Lang::En),
+            "File too large (10.000001 MB). The limit for this file type is 10.000000 MB."
+        );
+        // Vượt xa: 2 chữ số thập phân MB nhị phân.
+        assert_eq!(
+            localize_send_error_for("file_too_large:15500000:10485760".into(), Lang::En),
+            "File too large (14.78 MB). The limit for this file type is 10.00 MB."
+        );
+        // Lỗi khác (và mã hỏng) giữ nguyên văn.
+        assert_eq!(
+            localize_send_error_for("đăng nhập trước đã bạn ơi".into(), Lang::En),
+            "đăng nhập trước đã bạn ơi"
+        );
+        assert_eq!(
+            localize_send_error_for("file_too_large:abc:def".into(), Lang::Vi),
+            "file_too_large:abc:def"
+        );
     }
 }

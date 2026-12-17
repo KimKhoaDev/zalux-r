@@ -6972,6 +6972,26 @@ fn merge_call_content(old: &str, new: &str) -> String {
         );
     }
 
+    /// `msg_id` toàn cục lớn nhất của tin nhắn **của mình** trong hội thoại có `ts <= mốc cho trước`.
+    /// Receipt delivered/seen dạng chỉ có `ts` (không kèm msgId — #151) được quy đổi qua mốc này
+    /// để ghi watermark bền vào `conv_msg_status` thay vì chỉ cập nhật RAM tức thời.
+    pub fn max_own_msg_id_at_or_before(&self, thread_id: &str, ts: i64) -> i64 {
+        if thread_id.trim().is_empty() || ts <= 0 {
+            return 0;
+        }
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT COALESCE(MAX(CAST(msg_id AS INTEGER)), 0) FROM messages
+                 WHERE thread_id = ?1 AND direction = 'me' AND ts <= ?2
+                   AND msg_id IS NOT NULL AND msg_id != '' AND msg_id != '0'",
+                rusqlite::params![thread_id.trim(), ts],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+        })
+        .unwrap_or(0)
+    }
+
     /// Danh sách watermark `(uid, seen_msg_id, deliver_msg_id, updated_ts)` đã lưu của hội thoại.
     pub fn list_msg_status(&self, thread_id: &str) -> Vec<(String, i64, i64, i64)> {
         self.with_read(|conn| {
@@ -10131,6 +10151,34 @@ mod tests {
         assert_eq!(db.todo_list_local()[0]["status"], 2);
         db.todo_delete_local(&tid).unwrap();
         assert!(db.todo_list_local().is_empty());
+    }
+
+    #[test]
+    fn trashed_message_not_resurrected_by_sync_redelivery() {
+        let dir = TempDir::new("trash-sync-resurrect");
+        let db = Db::open(&dir.0).expect("open db");
+        db.cache_message("t1", "me", "Tôi", "Tin bị xoá ở PC", 2000, Some("m2"), Some("c2"), "webchat", "");
+        assert_eq!(db.set_message_trashed("t1", "m2", "c2", 2000, true).unwrap(), 1);
+        // Echo `chat.delete` từ server về: bản sao Thùng rác phải được giữ nguyên.
+        let (removed, _) = db.delete_messages_by_ids_with_threads(&["m2".into()]);
+        assert_eq!(removed, 0);
+        // Sync partition sau đó gửi lại đúng tin này từ server: không được sống lại.
+        let rows = vec![SyncMsgRow {
+            direction: "me".into(),
+            sender: "Tôi".into(),
+            text: "Tin bị xoá ở PC".into(),
+            ts: 2000,
+            msg_id: Some("m2".into()),
+            cli_msg_id: Some("c2".into()),
+            msg_type: "webchat".into(),
+            ..Default::default()
+        }];
+        db.save_sync_partition_batch("t1", &rows, None);
+        let hist = db.history("t1", None, None, 10).unwrap();
+        assert!(
+            hist.iter().all(|r| r["msgId"] != "m2"),
+            "tin đã xoá không được sống lại sau sync: {hist:?}"
+        );
     }
 
     #[test]

@@ -1581,6 +1581,39 @@ fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &m
 }
 
 /// Dựng 1 hàng trong khung tin nhắn từ `crate::ui::rows::Row`.
+/// Pill gom gọn một chuỗi tin E2EE liên tiếp đã bị gộp ở `rows::build_rows` (#105):
+/// một dòng căn giữa duy nhất thay cho hàng chục bong bóng khoá trùng lặp.
+fn render_e2ee_run_pill(count: usize, lang: Lang, pal: Palette) -> AnyElement {
+    let label = if lang.is_en() {
+        format!("{count} end-to-end encrypted messages · View on phone")
+    } else {
+        format!("{count} tin nhắn được mã hoá đầu cuối · Xem trên điện thoại")
+    };
+    div()
+        .w_full()
+        .py(px(6.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .px(px(12.0))
+                .py(px(4.0))
+                .rounded_full()
+                .bg(pal.surface2)
+                .border_1()
+                .border_color(pal.border)
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(11.5))
+                .text_color(pal.muted)
+                .child(icon(IconKind::Lock, 12.0, pal.muted))
+                .child(label),
+        )
+        .into_any_element()
+}
+
 pub fn render_message_row(
     store: &Entity<AppStore>,
     row: &Row,
@@ -1773,6 +1806,9 @@ pub fn render_message_row(
             }
 
             let is_e2ee = !is_recalled && api::is_e2ee_message(&msg);
+            if is_e2ee && run.len() > 1 {
+                return render_e2ee_run_pill(run.len(), lang, pal);
+            }
             let is_sticker_row = !is_recalled
                 && !is_masked_hidden
                 && !is_e2ee
@@ -6884,6 +6920,7 @@ fn push_rtf_run_into_row(
                             for (ci, uchunk) in split_url_wrap_chunks(url).into_iter().enumerate() {
                                 let url_owned = url.to_string();
                                 let st_hov = store.clone();
+                                let st_link = store.clone();
                                 let lkey_hov = link_key.clone();
                                 let link_id = ElementId::Name(SharedString::from(format!(
                                     "rtf-lnk-{seed:x}-{line_idx}-{}-{ci}",
@@ -6910,7 +6947,7 @@ fn push_rtf_run_into_row(
                                     })
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
-                                        crate::app::open_external(&url_owned);
+                                        crate::app::social_actions::open_link(&st_link, &url_owned, cx);
                                     });
                                 if run.bold {
                                     el = el.font_weight(FontWeight::BOLD);
@@ -7573,6 +7610,7 @@ fn push_inline_parts_into_row(
                             for (ci, uchunk) in split_url_wrap_chunks(url).into_iter().enumerate() {
                                 let url_owned = url.to_string();
                                 let st_hov = store.clone();
+                                let st_link = store.clone();
                                 let lkey_hov = link_key.clone();
                                 let link_id = ElementId::Name(SharedString::from(format!(
                                     "bub-link-{seed:x}-{line_idx}-{}-{ci}",
@@ -7600,7 +7638,7 @@ fn push_inline_parts_into_row(
                                         })
                                         .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
-                                            crate::app::open_external(&url_owned);
+                                            crate::app::social_actions::open_link(&st_link, &url_owned, cx);
                                         })
                                         .child(uchunk.to_string()),
                                 );
