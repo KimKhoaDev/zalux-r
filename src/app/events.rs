@@ -1820,6 +1820,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                                 is_group: t_group || payload_is_group,
                                 mine: false,
                                 muted: false,
+                                active_thread: active,
                             });
                         }
                     }
@@ -1844,6 +1845,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                                     is_group: t_group || payload_is_group,
                                     mine: false,
                                     muted: false,
+                                    active_thread: active,
                                 });
                             }
                         });

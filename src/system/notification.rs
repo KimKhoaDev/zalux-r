@@ -353,6 +353,11 @@ fn should_play_incoming_sound(cfg: &ShellSettings, msg: &IncomingMessage, now: i
     if !cfg.sound || msg.mine || msg.muted {
         return false;
     }
+    // Đang trò chuyện ngay trong hội thoại này thì không kêu (trừ khi bật
+    // thông báo cả khi cửa sổ đang focus) — #123.
+    if msg.active_thread && !cfg.notify_when_focused {
+        return false;
+    }
     let prev = LAST_SOUND_MS.load(std::sync::atomic::Ordering::Relaxed);
     if prev > 0 && now.saturating_sub(prev) < SOUND_DEBOUNCE_MS {
         return false;
@@ -378,10 +383,10 @@ fn now_ms() -> i64 {
 /// chạy tại chỗ (mutex ngắn), DBus round-trip đẩy sang thread phụ để không
 /// nghẽn event pump.
 ///
-/// Âm báo tin nhắn đến tách khỏi trạng thái focus cửa sổ:
-/// khi bật âm thanh và hội thoại không tắt thông báo, tin nhắn mới luôn phát tiếng
-/// (debounce 1.5s chống dội), còn popup desktop vẫn tuân thủ `notifications` &
-/// `notify_when_focused`.
+/// Âm báo tin nhắn đến: khi bật âm thanh và hội thoại không tắt thông báo, tin nhắn mới
+/// phát tiếng (debounce 1.5s chống dội) — trừ tin thuộc đúng hội thoại đang mở trên cửa sổ
+/// chính khi chưa bật `notify_when_focused` (#123). Popup desktop tuân thủ `notifications`
+/// & `notify_when_focused` theo trạng thái focus cửa sổ như trước.
 pub fn notify_incoming(msg: IncomingMessage) {
     let focused = super::tray::window_focused();
     let cfg = window_state::settings();
@@ -708,6 +713,7 @@ mod tests {
             is_group: false,
             mine: false,
             muted: false,
+            active_thread: false,
         }
     }
 
@@ -722,6 +728,7 @@ mod tests {
             is_group: true,
             mine: false,
             muted: false,
+            active_thread: false,
         };
         let req = st
             .decide(&cfg(), false, &gm, 1_000_000)
@@ -749,6 +756,7 @@ mod tests {
             is_group: true,
             mine: false,
             muted: false,
+            active_thread: false,
         };
         let req = st
             .decide(&cfg(), false, &gm, 2_000_000)
@@ -978,7 +986,7 @@ mod tests {
     }
 
     #[test]
-    fn incoming_sound_plays_independent_of_focus_with_debounce() {
+    fn incoming_sound_gated_for_active_thread_with_debounce() {
         LAST_SOUND_MS.store(0, std::sync::atomic::Ordering::Relaxed);
         let mut c = cfg();
         c.sound = true;
@@ -998,5 +1006,13 @@ mod tests {
         assert!(!should_play_incoming_sound(&c, &muted, 20_000));
         c.sound = false;
         assert!(!should_play_incoming_sound(&c, &m, 20_000));
+        c.sound = true;
+        // #123: đang mở đúng hội thoại nhận tin -> không kêu khi chưa bật notify_when_focused.
+        let mut active_msg = m.clone();
+        active_msg.active_thread = true;
+        assert!(!should_play_incoming_sound(&c, &active_msg, 30_000));
+        // Bật notify_when_focused -> kêu cả trong hội thoại đang mở.
+        c.notify_when_focused = true;
+        assert!(should_play_incoming_sound(&c, &active_msg, 32_000));
     }
 }
