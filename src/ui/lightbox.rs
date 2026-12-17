@@ -132,6 +132,8 @@ pub struct LightboxView {
     /// Ô nhập trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat).
     /// Composer thật dùng chung với khung chat chính (quote bar + ô nhập + nút gửi giống 100%).
     composer: Option<Entity<crate::ui::composer::ComposerView>>,
+    /// Picker Sticker/Emoji/GIF dùng chung, vẽ trong cửa sổ lightbox phía trên composer trả lời.
+    picker: Option<Entity<crate::ui::picker::PickerView>>,
     reply_open: bool,
     /// Chuột đang hover trên chrome (thanh trên/dock/thanh chuyển ảnh) — giữ chrome rõ dù đang zoom.
     chrome_hover: bool,
@@ -194,6 +196,13 @@ impl LightboxView {
                 this.reply_seen_key.clear();
                 if had_reply {
                     chat_actions::clear_reply_and_draft(this.store.clone(), cx);
+                }
+                if store.read(cx).sticker_open || store.read(cx).sticker_keep_open {
+                    store.update(cx, |s, cx| {
+                        s.sticker_open = false;
+                        s.sticker_keep_open = false;
+                        cx.notify();
+                    });
                 }
                 this.related.clear();
                 this.related_for.clear();
@@ -349,6 +358,7 @@ impl LightboxView {
             close_reclaim_seq: 0,
             cached_matched_msg_idx: None,
             composer: None,
+            picker: None,
             reply_open: false,
             chrome_hover: false,
             reply_target: None,
@@ -518,6 +528,16 @@ impl LightboxView {
         }
     }
 
+    /// Tạo PickerView dùng chung ngay trong cửa sổ lightbox (một lần duy nhất).
+    fn ensure_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_some() {
+            return;
+        }
+        let store = self.store.clone();
+        let picker = cx.new(|cx| crate::ui::picker::PickerView::new(store, window, cx));
+        self.picker = Some(picker);
+    }
+
     /// Nạp các tin đã quote/trả lời tin ảnh hiện tại từ DB (một lần cho mỗi slide).
     fn fetch_related(&mut self, tid: String, msg_id: String, cli_id: String, cx: &mut Context<Self>) {
         let key = self.last_slide_key.clone();
@@ -591,6 +611,13 @@ impl LightboxView {
         self.rail_close_seq = self.rail_close_seq.wrapping_add(1);
         if had_reply {
             chat_actions::clear_reply_and_draft(self.store.clone(), cx);
+        }
+        if self.store.read(cx).sticker_open {
+            self.store.update(cx, |s, cx| {
+                s.sticker_open = false;
+                s.sticker_keep_open = false;
+                cx.notify();
+            });
         }
     }
 
@@ -3191,6 +3218,13 @@ impl Render for LightboxView {
                             window.toggle_fullscreen();
                         }
                         cx.notify();
+                    } else if this.store.read(cx).sticker_open {
+                        this.store.update(cx, |s, cx| {
+                            s.sticker_open = false;
+                            s.sticker_keep_open = false;
+                            cx.notify();
+                        });
+                        cx.notify();
                     } else if this.reply_open {
                         chat_actions::clear_reply_and_draft(this.store.clone(), cx);
                         this.reply_open = false;
@@ -3295,6 +3329,49 @@ impl Render for LightboxView {
         }
         if let Some(m) = crate::ui::menu::render_quick_react_bar(&self.store, window, cx) {
             root = root.child(gpui::deferred(m).with_priority(65));
+        }
+
+        // Picker Sticker/Emoji/GIF trong lightbox: vẽ ngay phía trên composer trả lời
+        // (căn phải như composer) thay vì ở cửa sổ chính phía sau; gửi sticker xong vẫn
+        // giữ picker mở để chọn/gửi tiếp (`sticker_keep_open`).
+        {
+            let (picker_open, in_window, keep_open) = {
+                let s = self.store.read(cx);
+                (s.sticker_open, s.lightbox_in_window, s.sticker_keep_open)
+            };
+            if picker_open && in_window {
+                if !keep_open {
+                    self.store.update(cx, |s, cx| {
+                        s.sticker_keep_open = true;
+                        cx.notify();
+                    });
+                }
+                self.ensure_picker(window, cx);
+                if let Some(p) = self.picker.clone() {
+                    let picker_bottom = bottom_stack_h
+                        + 64.0
+                        + if self.reply_open { 196.0 } else { 0.0 };
+                    root = root.child(gpui::deferred(
+                        div()
+                            .id("lb-picker-wrap")
+                            .absolute()
+                            .right(px(16.0))
+                            .bottom(px(picker_bottom))
+                            .occlude()
+                            .on_scroll(|_, _, cx| cx.stop_propagation())
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            })
+                            .child(p.into_any_element()),
+                    )
+                    .with_priority(66));
+                }
+            } else if keep_open && in_window && !picker_open {
+                self.store.update(cx, |s, cx| {
+                    s.sticker_keep_open = false;
+                    cx.notify();
+                });
+            }
         }
 
         root.into_any_element()

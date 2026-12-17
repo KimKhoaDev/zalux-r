@@ -136,6 +136,9 @@ pub struct AppStore {
 
     // --- Picker: Sticker / Emoji / GIF ---
     pub sticker_open: bool,
+    /// Giữ picker mở sau khi gửi sticker/GIF (bật khi picker hiển thị trong lightbox
+    /// để chọn/gửi tiếp nhiều lần; tự tắt khi picker đóng).
+    pub sticker_keep_open: bool,
     pub pick_tab: usize,
     pub sticker_kw: String,
     pub sticker_hits: Vec<api::StickerHit>,
@@ -414,6 +417,7 @@ impl AppStore {
             toast_error: false,
             toast_seq: 0,
             sticker_open: false,
+            sticker_keep_open: false,
             pick_tab: 0,
             sticker_kw: String::new(),
             sticker_hits: Vec::new(),

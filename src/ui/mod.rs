@@ -1553,7 +1553,8 @@ impl Render for RootShell {
 
         let info_anim_key = info_drawer_gen.wrapping_add(self.local_info_anim_gen);
         let composer_el = self.composer.clone().into_any_element();
-        let picker_el = if sticker_open {
+        // Khi lightbox ở cửa sổ riêng, picker vẽ trong cửa sổ lightbox thay vì ở đây.
+        let picker_el = if sticker_open && !self.store.read(cx).lightbox_in_window {
             Some(self.picker.clone().into_any_element())
         } else {
             None
