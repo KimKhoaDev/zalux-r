@@ -88,6 +88,10 @@ const MAX_THUMB_WIDTH: u32 = 2400;
 pub const UPLOAD_CHUNK_BYTES: usize = 2 * 1024 * 1024;
 /// Giới hạn file gửi — TODO verify với `settings.features.sharefile` của session
 /// (hiện là giá trị bảo thủ thường gặp ở client Zalo).
+/// Prefix lỗi vượt trần dung lượng dạng cấu trúc `file_too_large:{size}:{limit}`
+/// (byte) — backend không tự dịch, facade `zalux-r` dịch i18n khi hiển thị.
+pub const FILE_TOO_LARGE_PREFIX: &str = "file_too_large:";
+
 pub const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_VIDEO_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
@@ -1650,9 +1654,6 @@ impl AppCore {
         let plan = tokio::task::spawn_blocking(move || plan_upload(&p_plan))
             .await
             .map_err(|e| format!("lập kế hoạch gửi tệp: {e}"))??;
-        if plan.kind == UploadKind::Voice {
-            return Err("file âm thanh: dùng send_voice".into());
-        }
         let parts = self.session_parts()?;
         let guard = self.session_guard_for_uid(parts.uid.clone());
         let up = self.upload_chunks(thread_id, &p, &plan, &parts).await?;
@@ -2980,7 +2981,9 @@ pub fn kind_of(path: &Path) -> Result<UploadKind, String> {
     match ext.as_str() {
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" => Ok(UploadKind::Image),
         "mp4" | "mov" | "avi" | "mkv" | "webm" => Ok(UploadKind::Video),
-        "opus" | "ogg" | "mp3" | "m4a" | "wav" | "amr" => Ok(UploadKind::Voice),
+        // Audio đính kèm (kéo-thả/chọn tệp) đi đường File như Zalo PC: `send_voice`
+        // là đường ghi âm riêng (tự nhận wav/opus trong `prepare_voice_packets`)
+        // và upload voice còn TODO, nên xếp Voice ở đây chỉ tạo đường cụt (#152).
         _ => Ok(UploadKind::File),
     }
 }
@@ -2998,13 +3001,10 @@ pub fn plan_upload(path: &Path) -> Result<UploadPlan, String> {
         return Err("file rỗng".into());
     }
     let kind = kind_of(path)?;
-    if size > kind.size_limit() {
-        return Err(format!(
-            "file quá lớn ({} byte, giới hạn {} loại {})",
-            size,
-            kind.size_limit(),
-            kind.as_str()
-        ));
+    let limit = kind.size_limit();
+    if size > limit {
+        // Mã cấu trúc thuần số; facade dịch sang thông báo MB i18n (Vi/En) khi hiển thị.
+        return Err(format!("{FILE_TOO_LARGE_PREFIX}{size}:{limit}"));
     }
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| format!("không đọc được file: {e}"))?;
@@ -3921,7 +3921,12 @@ mod tests {
         use std::path::Path;
         assert_eq!(kind_of(Path::new("a.JPG")).unwrap(), UploadKind::Image);
         assert_eq!(kind_of(Path::new("a.mp4")).unwrap(), UploadKind::Video);
-        assert_eq!(kind_of(Path::new("a.opus")).unwrap(), UploadKind::Voice);
+        // Audio đính kèm là File (#152): mp3/wav/flac và cả opus (đường ghi âm
+        // `send_voice` tự nhận diện, không qua `kind_of`).
+        assert_eq!(kind_of(Path::new("song.mp3")).unwrap(), UploadKind::File);
+        assert_eq!(kind_of(Path::new("a.wav")).unwrap(), UploadKind::File);
+        assert_eq!(kind_of(Path::new("a.flac")).unwrap(), UploadKind::File);
+        assert_eq!(kind_of(Path::new("a.opus")).unwrap(), UploadKind::File);
         assert_eq!(kind_of(Path::new("a.pdf")).unwrap(), UploadKind::File);
         assert!(kind_of(Path::new("noext")).is_err());
     }
@@ -3963,7 +3968,19 @@ mod tests {
         let f = std::fs::File::create(&big).unwrap();
         f.set_len(MAX_IMAGE_BYTES + 1).unwrap();
         let e = plan_upload(&big).unwrap_err();
-        assert!(e.contains("quá lớn"), "unexpected: {e}");
+        assert_eq!(e, "file_too_large:10485761:10485760");
+        f.set_len(15_500_000).unwrap();
+        assert_eq!(plan_upload(&big).unwrap_err(), "file_too_large:15500000:10485760");
+        drop(f);
+        // Audio là File (#152): mp3 vượt trần file 100 MiB trả mã file_too_large.
+        let big_mp3 = dir.join("big.mp3");
+        let f = std::fs::File::create(&big_mp3).unwrap();
+        f.set_len(MAX_FILE_BYTES + 1).unwrap();
+        assert_eq!(
+            plan_upload(&big_mp3).unwrap_err(),
+            "file_too_large:104857601:104857600"
+        );
+        drop(f);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
