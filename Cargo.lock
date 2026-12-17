@@ -9365,6 +9365,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "ring",
+ "rustix",
  "semver",
  "serde",
  "serde_json",
