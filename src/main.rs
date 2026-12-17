@@ -32,7 +32,10 @@ use gpui::{
 use gpui_component::Root;
 
 #[cfg(target_os = "macos")]
-gpui::actions!(zalux, [AppQuit, OpenSettings, CloseActiveWindow]);
+gpui::actions!(
+    zalux,
+    [AppQuit, OpenSettings, CloseActiveWindow, ZoomActiveWindow, ToggleActiveWindowFullScreen]
+);
 
 fn detect_display_hz(cx: &App) -> u32 {
     cx.primary_display()
@@ -713,6 +716,7 @@ fn main() {
                 KeyBinding::new("cmd-q", AppQuit, None),
                 KeyBinding::new("cmd-,", OpenSettings, None),
                 KeyBinding::new("cmd-w", CloseActiveWindow, None),
+                KeyBinding::new("ctrl-cmd-f", ToggleActiveWindowFullScreen, None),
             ]);
             cx.set_menus(vec![
                 Menu::new("Zalux").items([
@@ -733,7 +737,12 @@ fn main() {
                         OsAction::SelectAll,
                     ),
                 ]),
-                Menu::new("Window").items([MenuItem::action("Close Window", CloseActiveWindow)]),
+                Menu::new("Window").items([
+                    MenuItem::action("Zoom", ZoomActiveWindow),
+                    MenuItem::action("Enter Full Screen", ToggleActiveWindowFullScreen),
+                    MenuItem::separator(),
+                    MenuItem::action("Close Window", CloseActiveWindow),
+                ]),
             ]);
             let store_quit = store.clone();
             cx.on_action(move |_: &AppQuit, cx| {
@@ -750,6 +759,16 @@ fn main() {
                         cx.notify();
                     }
                 });
+            });
+            cx.on_action(move |_: &ZoomActiveWindow, cx| {
+                if let Some(win) = cx.active_window() {
+                    let _ = win.update(cx, |_, window, _| window.zoom_window());
+                }
+            });
+            cx.on_action(move |_: &ToggleActiveWindowFullScreen, cx| {
+                if let Some(win) = cx.active_window() {
+                    let _ = win.update(cx, |_, window, _| window.toggle_fullscreen());
+                }
             });
             cx.on_action(move |_: &CloseActiveWindow, cx| {
                 if let Some(win) = cx.active_window() {
