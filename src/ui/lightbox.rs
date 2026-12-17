@@ -199,10 +199,10 @@ impl LightboxView {
                 if had_reply {
                     chat_actions::clear_reply_and_draft(this.store.clone(), cx);
                 }
-                if store.read(cx).sticker_open
-                    || store.read(cx).sticker_keep_open
-                    || store.read(cx).picker_in_lightbox
-                {
+                // Chỉ dọn picker khi chính view này vừa đóng lightbox VÀ picker thuộc về
+                // lightbox. Entity overlay trong cửa sổ chính (was luôn false) không được
+                // đóng picker của khung chat chính mỗi khi store thay đổi.
+                if was && store.read(cx).picker_in_lightbox {
                     store.update(cx, |s, cx| {
                         s.sticker_open = false;
                         s.sticker_keep_open = false;
