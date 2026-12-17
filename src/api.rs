@@ -8675,10 +8675,68 @@ pub fn is_e2ee_ciphertext(s: &str) -> bool {
         && ((b2 == 0x0a && b3 == 0x21) || (b2 == 0x08 && decoded.len() >= 64))
 }
 
+/// Nhận diện cờ wire E2EE trong JSON gốc của tin nhắn:
+/// `e2eeStatus > 0`, `e2ee == true`, khoá `e2eeExt`, `isE2EE == 1`, hoặc type
+/// `chat.e2ee.replace` — kể cả khi payload nằm trong `params` dạng chuỗi JSON.
+fn raw_indicates_e2ee(raw: &str) -> bool {
+    if raw.is_empty() || !(raw.contains("e2ee") || raw.contains("E2EE")) {
+        return false;
+    }
+    fn check(v: &Value, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        match v {
+            Value::Object(map) => {
+                if map
+                    .get("e2eeStatus")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|n| n > 0)
+                {
+                    return true;
+                }
+                if map.get("e2ee").and_then(Value::as_bool) == Some(true) {
+                    return true;
+                }
+                if map.contains_key("e2eeExt") {
+                    return true;
+                }
+                if map.get("isE2EE").and_then(Value::as_i64) == Some(1) {
+                    return true;
+                }
+                if ["type", "msgType", "msg_type"].iter().any(|k| {
+                    map.get(*k).and_then(Value::as_str) == Some("chat.e2ee.replace")
+                }) {
+                    return true;
+                }
+                map.values().any(|x| check(x, depth + 1))
+            }
+            Value::Array(arr) => arr.iter().any(|x| check(x, depth + 1)),
+            Value::String(s) => {
+                if s.contains("chat.e2ee.replace") {
+                    return true;
+                }
+                match serde_json::from_str::<Value>(s) {
+                    Ok(inner) => check(&inner, depth + 1),
+                    Err(_) => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    match serde_json::from_str::<Value>(raw) {
+        Ok(v) => check(&v, 0),
+        Err(_) => raw.contains("chat.e2ee.replace"),
+    }
+}
+
 /// Kiểm tra tin nhắn có chứa payload mã hoá đầu cuối (E2EE) chưa giải mã được hay không
 /// (áp dụng cho cả tin chữ lẫn tệp/ảnh E2EE).
 pub fn is_e2ee_message(m: &Message) -> bool {
     if is_e2ee_ciphertext(&m.text) {
+        return true;
+    }
+    if raw_indicates_e2ee(&m.raw) {
         return true;
     }
     if let Some(att) = m.attachment.as_ref() {
@@ -10588,6 +10646,42 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_groupable_photo(&m_e2ee_photo));
+    }
+
+    #[test]
+    fn e2ee_message_detector_matches_wire_flags_in_raw() {
+        let cases = [
+            r#"{"e2eeStatus":1,"text":""}"#,
+            r#"{"e2ee":true}"#,
+            r#"{"e2eeExt":{"k":1}}"#,
+            r#"{"isE2EE":1}"#,
+            r#"{"type":"chat.e2ee.replace"}"#,
+            r#"{"params":"{\"e2eeStatus\":2}"}"#,
+            r#"{"content":{"type":"chat.e2ee.replace"}}"#,
+        ];
+        for raw in cases {
+            let m = Message {
+                raw: raw.to_string(),
+                ..Default::default()
+            };
+            assert!(is_e2ee_message(&m), "phải nhận diện cờ wire: {raw}");
+            assert_eq!(preview_text(&m), "[Tin nhắn mã hoá đầu cuối]");
+        }
+        // Raw thường không chứa cờ e2ee -> không dương tính giả.
+        for raw in [
+            r#"{"text":"chào bạn","action":"webchat"}"#,
+            r#"{"e2eeStatus":0}"#,
+            r#"{"e2ee":false}"#,
+            r#"{"isE2EE":0}"#,
+            "not json at all",
+        ] {
+            let m = Message {
+                raw: raw.to_string(),
+                text: "chào bạn".into(),
+                ..Default::default()
+            };
+            assert!(!is_e2ee_message(&m), "không được dương tính giả: {raw}");
+        }
     }
 
     #[test]
