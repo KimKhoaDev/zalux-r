@@ -10,6 +10,7 @@ use std::time::Duration;
 use gpui::{App, AsyncApp, Entity};
 
 use crate::api;
+use crate::app::types::GroupLinkPreviewState;
 use crate::app::{spawn_bg, AppStore};
 use crate::i18n::t;
 
@@ -1613,6 +1614,174 @@ pub fn update_group_settings_now(
                     s.show_toast(e.to_string(), true, cx);
                 });
             }
+        }
+    })
+    .detach();
+}
+
+/// Mở URL từ bong bóng chat: link mời nhóm `zalo.me/g/...` hiện xem trước trong app (#122),
+/// mọi link khác mở bằng trình duyệt như trước.
+pub fn open_link(store: &Entity<AppStore>, url: &str, cx: &mut App) {
+    if api::group_invite_link_code(url).is_some() {
+        open_group_link_preview(store.clone(), url.to_string(), cx);
+    } else {
+        crate::app::open_external(url);
+    }
+}
+
+/// Mở hộp thoại xem trước nhóm từ link mời và nạp thông tin nhóm ở nền.
+pub fn open_group_link_preview(store: Entity<AppStore>, link: String, cx: &mut App) {
+    let sess_gen = {
+        let s = store.read(cx);
+        if !s.logged_in {
+            return;
+        }
+        s.session_gen
+    };
+    store.update(cx, |s, cx| {
+        s.group_link_preview = Some(GroupLinkPreviewState {
+            link: link.clone(),
+            loading: true,
+            joining: false,
+            info: None,
+            error: None,
+        });
+        cx.notify();
+    });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let link_bg = link.clone();
+        let res = spawn_bg(async move { api::group_link_info(&link_bg).await }).await;
+        store.update(cx, |s, cx| {
+            if !s.logged_in || s.session_gen != sess_gen {
+                return;
+            }
+            if let Some(st) = s
+                .group_link_preview
+                .as_mut()
+                .filter(|st| st.link == link)
+            {
+                st.loading = false;
+                match res {
+                    Ok(Ok(info)) => st.info = Some(info),
+                    Ok(Err(e)) => st.error = Some(e),
+                    Err(e) => st.error = Some(e.to_string()),
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Tham gia nhóm từ hộp xem trước link mời; dịch mã lỗi server sang thông báo Vi/En.
+pub fn join_group_link_now(store: Entity<AppStore>, cx: &mut App) {
+    let prepared = {
+        let s = store.read(cx);
+        if !s.logged_in {
+            return;
+        }
+        s.group_link_preview
+            .as_ref()
+            .filter(|st| st.info.is_some() && !st.loading && !st.joining)
+            .map(|st| (s.session_gen, st.link.clone()))
+    };
+    let Some((sess_gen, link)) = prepared else {
+        return;
+    };
+    store.update(cx, |s, cx| {
+        if let Some(st) = s.group_link_preview.as_mut() {
+            st.joining = true;
+        }
+        cx.notify();
+    });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let link_bg = link.clone();
+        let res = spawn_bg(async move { api::join_group_by_link(&link_bg).await }).await;
+        let lang = lang_of(&store, cx);
+        let (code, transport_err): (i64, Option<String>) = match res {
+            Ok(Ok(code)) => (code, None),
+            Ok(Err(e)) => (-1, Some(e)),
+            Err(e) => (-1, Some(e.to_string())),
+        };
+        let gid = store
+            .read_with(cx, |s, _| {
+                s.group_link_preview
+                    .as_ref()
+                    .and_then(|st| st.info.as_ref().map(|i| i.group_id.clone()))
+            })
+            .unwrap_or_default();
+        store.update(cx, |s, cx| {
+            if s.session_gen == sess_gen {
+                if let Some(st) = s.group_link_preview.as_mut() {
+                    st.joining = false;
+                }
+            }
+            cx.notify();
+        });
+        match code {
+            0 => {
+                toast_async_if_sess(
+                    &store,
+                    sess_gen,
+                    t(lang, "Đã tham gia nhóm", "Joined group"),
+                    false,
+                    cx,
+                );
+                store.update(cx, |s, cx| {
+                    if s.session_gen == sess_gen {
+                        s.group_link_preview = None;
+                    }
+                    cx.notify();
+                });
+                crate::app::chat_actions::load_threads_async(store.clone(), cx).await;
+                let exists = store.read_with(cx, |s, _| {
+                    s.logged_in
+                        && s.session_gen == sess_gen
+                        && !gid.is_empty()
+                        && s.threads.iter().any(|t| t.id == gid)
+                });
+                if exists {
+                    let gid_open = gid.clone();
+                    cx.update(|cx| {
+                        crate::app::chat_actions::select_thread(store.clone(), gid_open, cx);
+                    });
+                }
+            }
+            178 => toast_async_if_sess(
+                &store,
+                sess_gen,
+                t(
+                    lang,
+                    "Bạn đã là thành viên của nhóm này",
+                    "You are already a member of this group",
+                ),
+                true,
+                cx,
+            ),
+            240 => toast_async_if_sess(
+                &store,
+                sess_gen,
+                t(
+                    lang,
+                    "Nhóm bật phê duyệt thành viên mới — quản trị viên cần duyệt yêu cầu của bạn",
+                    "This group requires member approval — an admin needs to approve your request",
+                ),
+                true,
+                cx,
+            ),
+            _ => toast_async_if_sess(
+                &store,
+                sess_gen,
+                transport_err.unwrap_or_else(|| {
+                    if lang.is_en() {
+                        format!("Could not join group (error {code})")
+                    } else {
+                        format!("Không thể tham gia nhóm (lỗi {code})")
+                    }
+                }),
+                true,
+                cx,
+            ),
         }
     })
     .detach();

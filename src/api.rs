@@ -5541,6 +5541,65 @@ pub async fn group_link(gid: &str, action: &str) -> Result<String, String> {
     core().group_link(gid, action).await
 }
 
+/// Thông tin nhóm xem trước từ link mời công khai (`/api/group/link/ginfo`, #122).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroupLinkInfo {
+    pub group_id: String,
+    pub name: String,
+    pub desc: String,
+    pub avatar: String,
+    pub full_avatar: String,
+    pub total_member: i64,
+}
+
+fn parse_group_link_info(v: &Value) -> GroupLinkInfo {
+    GroupLinkInfo {
+        group_id: str_of(v, "groupId"),
+        name: str_of(v, "name"),
+        desc: str_of(v, "desc"),
+        avatar: str_of(v, "avt"),
+        full_avatar: str_of(v, "fullAvt"),
+        total_member: num_of(v, "totalMember"),
+    }
+}
+
+pub async fn group_link_info(link: &str) -> Result<GroupLinkInfo, String> {
+    let v = core().group_link_info(link).await?;
+    Ok(parse_group_link_info(&v))
+}
+
+/// Tham gia nhóm qua link mời; trả `error_code` từ server
+/// (0 = thành công, 240 = nhóm bật phê duyệt, 178 = đã là thành viên).
+pub async fn join_group_by_link(link: &str) -> Result<i64, String> {
+    let v = core().join_group_by_link(link).await?;
+    Ok(v.get("error_code").and_then(Value::as_i64).unwrap_or(0))
+}
+
+/// Mã mời nếu `url` là link tham gia nhóm Zalo (`zalo.me/g/<code>`), để mở
+/// xem trước trong app thay vì trình duyệt (#122). Chấp nhận cả dạng thiếu scheme.
+pub fn group_invite_link_code(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let after_host = rest
+        .strip_prefix("zalo.me/")
+        .or_else(|| rest.strip_prefix("www.zalo.me/"))?;
+    let code = after_host.strip_prefix("g/")?;
+    let code = code
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if code.is_empty() {
+        None
+    } else {
+        Some(code)
+    }
+}
+
 pub async fn update_group_settings(gid: &str, settings: &GroupSettings) -> Result<(), String> {
     core()
         .update_group_settings(gid, &settings.to_patch_value())
@@ -8731,6 +8790,26 @@ pub fn reaction_emoji(code: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_invite_link_code_matches_zalo_me_g_only() {
+        assert_eq!(
+            group_invite_link_code("https://zalo.me/g/abc123XYZ"),
+            Some("abc123XYZ".into())
+        );
+        assert_eq!(
+            group_invite_link_code("zalo.me/g/xyz789?from=chat"),
+            Some("xyz789".into())
+        );
+        assert_eq!(
+            group_invite_link_code("https://www.zalo.me/g/code42/extra"),
+            Some("code42".into())
+        );
+        assert_eq!(group_invite_link_code("https://zalo.me/g/"), None);
+        assert_eq!(group_invite_link_code("https://example.com/g/abc"), None);
+        assert_eq!(group_invite_link_code("https://zalo.me/someuser"), None);
+        assert_eq!(group_invite_link_code("not a url"), None);
+    }
 
     #[test]
     fn sort_threads_giu_thu_tu_ghim_va_tin_moi_nhat() {
