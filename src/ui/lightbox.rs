@@ -578,34 +578,64 @@ impl LightboxView {
         self.schedule_post_close_reclaim(cx);
     }
 
+    /// Chuyển media: tắt ghim panel phản hồi và đóng khung chat trả lời đang hiển thị.
+    fn reset_overlays_for_slide_change(&mut self, cx: &mut Context<Self>) {
+        let had_reply = self.reply_open || self.reply_target.is_some();
+        self.reply_open = false;
+        self.reply_target = None;
+        self.reply_seen_key.clear();
+        self.rail_pinned = false;
+        self.rail_expanded = false;
+        self.rail_hover_chip = false;
+        self.rail_hover_panel = false;
+        self.rail_close_seq = self.rail_close_seq.wrapping_add(1);
+        if had_reply {
+            chat_actions::clear_reply_and_draft(self.store.clone(), cx);
+        }
+    }
+
     fn step(&mut self, delta: i64, cx: &mut Context<Self>) {
-        self.store.update(cx, |s, cx| {
+        let changed = self.store.update(cx, |s, cx| {
             let Some(lb) = s.lightbox.as_mut() else {
-                return;
+                return false;
             };
             if lb.items.is_empty() {
-                return;
+                return false;
             }
             let next = lb.clamp_index((lb.index as i64 + delta).max(0) as usize);
             if next != lb.index {
                 lb.index = next;
                 s.close_popovers();
                 cx.notify();
+                true
+            } else {
+                false
             }
         });
+        if changed {
+            self.reset_overlays_for_slide_change(cx);
+            cx.notify();
+        }
     }
 
     fn jump_to_index(&mut self, target: usize, cx: &mut Context<Self>) {
-        self.store.update(cx, |s, cx| {
+        let changed = self.store.update(cx, |s, cx| {
             let Some(lb) = s.lightbox.as_mut() else {
-                return;
+                return false;
             };
             if target < lb.items.len() && target != lb.index {
                 lb.index = target;
                 s.close_popovers();
                 cx.notify();
+                true
+            } else {
+                false
             }
         });
+        if changed {
+            self.reset_overlays_for_slide_change(cx);
+            cx.notify();
+        }
     }
 
     fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
@@ -880,11 +910,13 @@ impl Render for LightboxView {
             self.related.clear();
             self.related_for.clear();
             self.related_loading = false;
-            self.rail_expanded = false;
-            self.rail_pinned = false;
-            self.rail_hover_chip = false;
-            self.rail_hover_panel = false;
-            self.rail_close_seq = 0;
+            // Sang ảnh khác: tắt pin, tắt khung chat trả lời trên ảnh cũ và trả focus
+            // về lightbox để phím tắt điều hướng hoạt động ngay.
+            let had_reply_overlay = self.reply_open || self.reply_target.is_some();
+            self.reset_overlays_for_slide_change(cx);
+            if had_reply_overlay {
+                window.focus(&self.focus_handle, cx);
+            }
             self.related_sig.clear();
             self.related_refresh_seq = self.related_refresh_seq.wrapping_add(1);
             self.mouse_edges = 0;
