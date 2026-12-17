@@ -9759,14 +9759,15 @@ pub(crate) async fn enrich_missing_user_names(core: &AppCore, out: &mut [Value])
             || name.starts_with("Người dùng ")
             || name.starts_with("Nhóm ")
             || looks_like_global_id(&id);
-        // Thiếu avatar (vd. hội thoại OA preload không trả avatar) cũng cần nạp hồ sơ
-        // để lấy ảnh đại diện, dù tên đã đúng.
-        let avatar_empty = t
-            .get("avatar")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .is_empty();
+        // Thiếu avatar ở hội thoại OA (preload không trả avatar) cũng cần nạp hồ sơ
+        // để lấy ảnh đại diện, dù tên đã đúng. Chỉ áp cho OA để không quét nạp hồ sơ
+        // cho mọi hội thoại thiếu avatar mỗi lần tải danh sách.
+        let avatar_empty = t.get("oa").and_then(Value::as_bool) == Some(true)
+            && t.get("avatar")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty();
         if !is_fallback && !avatar_empty {
             continue;
         }
