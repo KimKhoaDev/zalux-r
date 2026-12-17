@@ -5634,6 +5634,34 @@ pub async fn group_link(gid: &str, action: &str) -> Result<String, String> {
     core().group_link(gid, action).await
 }
 
+/// Tin nhắn trích dẫn (quote) tới tin `msg_id`/`cli_msg_id` cho trước trong hội thoại,
+/// cũ→mới, tối đa 50 tin — danh sách phản hồi liên quan ở lightbox.
+pub fn related_replies(tid: &str, msg_id: &str, cli_id: &str) -> Vec<Message> {
+    core()
+        .db
+        .messages_quoting(tid, msg_id, cli_id)
+        .map(|rows| rows.iter().map(message_from_row).collect())
+        .unwrap_or_default()
+}
+
+/// Hình học cửa sổ lightbox đã lưu: `(x, y, width, height, maximized)`.
+pub fn lightbox_window_bounds() -> Option<(f32, f32, f32, f32, bool)> {
+    let raw = core().db.setting("lightbox_window")?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    Some((
+        num_of(&v, "x") as f32,
+        num_of(&v, "y") as f32,
+        num_of(&v, "w") as f32,
+        num_of(&v, "h") as f32,
+        bool_of(&v, "maximized"),
+    ))
+}
+
+pub fn save_lightbox_window_bounds(x: f32, y: f32, w: f32, h: f32, maximized: bool) {
+    let v = json!({"x": x, "y": y, "w": w, "h": h, "maximized": maximized});
+    core().db.set_setting("lightbox_window", &v.to_string());
+}
+
 /// Thông tin nhóm xem trước từ link mời công khai (`/api/group/link/ginfo`, #122).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroupLinkInfo {

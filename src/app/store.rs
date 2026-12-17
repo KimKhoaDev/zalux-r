@@ -136,6 +136,12 @@ pub struct AppStore {
 
     // --- Picker: Sticker / Emoji / GIF ---
     pub sticker_open: bool,
+    /// Giữ picker mở sau khi gửi sticker/GIF (bật khi picker hiển thị trong lightbox
+    /// để chọn/gửi tiếp nhiều lần; tự tắt khi picker đóng).
+    pub sticker_keep_open: bool,
+    /// Picker đang thuộc về cửa sổ lightbox riêng (true) hay cửa sổ chat chính (false):
+    /// chỉ cửa sổ sở hữu mới vẽ picker, tránh mở từ chat chính bị chặn khi lightbox còn mở.
+    pub picker_in_lightbox: bool,
     pub pick_tab: usize,
     pub sticker_kw: String,
     pub sticker_hits: Vec<api::StickerHit>,
@@ -190,6 +196,10 @@ pub struct AppStore {
     pub group_call: Option<GroupUi>,
     pub emoji_entries: Vec<api::EmojiEntry>,
     pub lightbox: Option<LightboxState>,
+    /// Lightbox đang hiện ở cửa sổ GPUI riêng (không render overlay ở cửa sổ chính).
+    pub lightbox_in_window: bool,
+    /// Yêu cầu xoay ảnh 90° từ menu chuột phải của lightbox (view tự tiêu thụ & xoá).
+    pub lightbox_rotate_request: bool,
     pub media_rot: HashMap<String, u32>,
     pub scroll_seq: u64,
 
@@ -413,6 +423,8 @@ impl AppStore {
             toast_error: false,
             toast_seq: 0,
             sticker_open: false,
+            sticker_keep_open: false,
+            picker_in_lightbox: false,
             pick_tab: 0,
             sticker_kw: String::new(),
             sticker_hits: Vec::new(),
@@ -462,6 +474,8 @@ impl AppStore {
             group_call: None,
             emoji_entries: Vec::new(),
             lightbox: None,
+            lightbox_in_window: false,
+            lightbox_rotate_request: false,
             media_rot: HashMap::new(),
             scroll_seq: 0,
             msg_menu: None,

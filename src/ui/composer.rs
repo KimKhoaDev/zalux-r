@@ -758,6 +758,9 @@ pub struct ComposerView {
     attach_menu_gen: u64,
     attach_menu_closed_at: Option<Instant>,
     suppress_change: bool,
+    /// Composer này thuộc cửa sổ lightbox riêng (true) hay cửa sổ chính (false):
+    /// chỉ xử lý ComposerInsertText/FocusComposer khi khớp `store.lightbox_in_window`.
+    in_lightbox_window: bool,
     mention_sel_idx: usize,
     mention_last_query: String,
     mention_dismissed_at: Option<usize>,
@@ -765,7 +768,7 @@ pub struct ComposerView {
 }
 
 impl ComposerView {
-    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>, in_lightbox_window: bool) -> Self {
         let (send_on_enter, lang, init_draft, fmt_open) = {
             let s = store.read(cx);
             (
@@ -880,8 +883,12 @@ impl ComposerView {
         subs.push(cx.subscribe_in(
             &store,
             window,
-            move |this, store, ev: &AppEvent, window, cx| match ev {
-                AppEvent::ComposerInsertText(text) => {
+            move |this, store, ev: &AppEvent, window, cx| {
+                // Hai ComposerView (chính + lightbox) cùng subscribe store: chỉ composer
+                // thuộc cửa sổ đang sở hữu picker/focus mới chèn emoji và nhận focus.
+                let active_window = this.in_lightbox_window == store.read(cx).lightbox_in_window;
+                match ev {
+                AppEvent::ComposerInsertText(text) if active_window => {
                     if store.read(cx).is_active_group_send_locked() {
                         return;
                     }
@@ -928,18 +935,20 @@ impl ComposerView {
                     this.suggest_kw_last = None;
                     cx.notify();
                 }
-                AppEvent::FocusComposer => {
+                AppEvent::FocusComposer if active_window => {
                     if !store.read(cx).is_active_group_send_locked() {
                         this.focus_draft(window, cx);
                     }
                 }
                 _ => {}
+                }
             },
         ));
 
         Self {
             store,
             draft_input,
+            in_lightbox_window,
             dismissed_picker_tab: None,
             show_symbols: false,
             suggested_stickers: Vec::new(),
@@ -1477,10 +1486,12 @@ impl ComposerView {
                     .hover(move |s| s.bg(pal.surface3))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.store.update(cx, |s, cx| {
-                            s.reply_to = None;
-                            cx.notify();
-                        });
+                        // Khung chính: X chỉ bỏ quote, giữ nháp. Lightbox: X bỏ luôn nháp.
+                        if this.in_lightbox_window {
+                            chat_actions::clear_reply_and_draft(this.store.clone(), cx);
+                        } else {
+                            chat_actions::cancel_reply_only(this.store.clone(), cx);
+                        }
                         this.focus_draft(window, cx);
                     }))
                     .child(icon(IconKind::Close, 14.0, pal.muted)),
@@ -2623,14 +2634,24 @@ impl ComposerView {
                             .take()
                             .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(400))
                         {
+                            // Picker đang thuộc cửa sổ này thì đóng; đang thuộc cửa sổ kia
+                            // thì chuyển picker sang cửa sổ vừa bấm thay vì đóng mất.
+                            let owned_here = this.store.read(cx).picker_in_lightbox
+                                == this.in_lightbox_window;
                             this.store.update(cx, |s, cx| {
-                                if s.sticker_open {
+                                s.picker_in_lightbox = this.in_lightbox_window;
+                                if owned_here && s.sticker_open {
                                     s.sticker_open = false;
-                                    cx.notify();
                                 }
+                                cx.notify();
                             });
                         } else {
                             let cur_tab = this.store.read(cx).pick_tab;
+                            // Gắn picker vào đúng cửa sổ đang mở nó (chính hay lightbox).
+                            this.store.update(cx, |s, cx| {
+                                s.picker_in_lightbox = this.in_lightbox_window;
+                                cx.notify();
+                            });
                             media_actions::open_picker(this.store.clone(), cur_tab, cx);
                         }
                     }))

@@ -2444,6 +2444,27 @@ pub fn typing_ping(store: Entity<AppStore>, cx: &mut App) {
     });
 }
 
+/// Chỉ bỏ trích dẫn, giữ nguyên nháp/đính kèm đang soạn — dùng cho nút X trên thanh
+/// quote ở khung chat chính.
+pub fn cancel_reply_only(store: Entity<AppStore>, cx: &mut App) {
+    store.update(cx, |s, cx| {
+        s.reply_to = None;
+        cx.notify();
+    });
+}
+
+/// Huỷ trích dẫn/trả lời và xoá luôn nội dung đang soạn (nháp + định dạng) ở cả khung chat
+/// chính lẫn composer trong lightbox — dùng khi bấm X trên thanh quote, tắt reply trong
+/// lightbox, hoặc đóng ảnh khi đang trả lời.
+pub fn clear_reply_and_draft(store: Entity<AppStore>, cx: &mut App) {
+    store.update(cx, |s, cx| {
+        s.reply_to = None;
+        s.clear_active_draft();
+        cx.emit(AppEvent::ComposerSetDraft(String::new()));
+        cx.notify();
+    });
+}
+
 pub fn send_text_now(store: Entity<AppStore>, cx: &mut App) {
     if store.read(cx).is_active_group_send_locked() {
         return;
@@ -7813,6 +7834,9 @@ pub fn open_media_lightbox(store: Entity<AppStore>, clicked: LightboxItem, cx: &
         }
         s.close_popovers();
         s.hovered_msg_idx = None;
+        // Lightbox luôn là cửa sổ riêng: bật cờ ngay lập tức để cửa sổ chính không
+        // vẽ overlay trong 1-2 khung đầu (gây nháy) trước khi cửa sổ riêng hiện ra.
+        s.lightbox_in_window = true;
         s.lightbox = Some(LightboxState { items, index });
         cx.notify();
         let need_hydrate = s.logged_in && !active_tid.is_empty() && cached_media.is_empty();
@@ -7851,6 +7875,7 @@ pub fn open_media_lightbox(store: Entity<AppStore>, clicked: LightboxItem, cx: &
                             }
                         }
                         if merged.len() > lb.items.len() {
+                            s.lightbox_in_window = true;
                             s.lightbox = Some(LightboxState {
                                 items: merged,
                                 index: new_idx,
