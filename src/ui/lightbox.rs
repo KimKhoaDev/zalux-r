@@ -28,7 +28,9 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 
-use crate::ui::common::{day_of, fmt_time, render_async_img, render_avatar};
+use crate::ui::common::{
+    day_of, fmt_time, render_async_img, render_avatar, render_inline_preview_text,
+};
 
 use crate::api;
 use crate::app::{
@@ -596,6 +598,18 @@ impl LightboxView {
         media_cache::release_after_lightbox();
         let _ = media_cache::flush_dropped_images(cx);
         self.schedule_post_close_reclaim(cx);
+    }
+
+    /// Đóng khung chat trả lời đang hiển thị (xoá reply + nháp), giữ nguyên panel phản hồi.
+    fn close_reply_composer_quick(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.reply_open {
+            return false;
+        }
+        chat_actions::clear_reply_and_draft(self.store.clone(), cx);
+        self.reply_open = false;
+        self.reply_target = None;
+        self.reply_seen_key.clear();
+        true
     }
 
     /// Bấm ra ngoài để bỏ nhanh từng lớp overlay (picker → huỷ reply → tắt panel ghim).
@@ -2521,19 +2535,19 @@ impl Render for LightboxView {
                             );
                         }
                         let last_txt = last.as_ref().map(api::preview_text).unwrap_or_default();
-                        chip_inner = chip_inner.child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(px(12.0))
-                                .text_color(hex(0xdbe4f5))
-                                .truncate()
-                                .child(if last_txt.trim().is_empty() {
-                                    t(lang, "[Ảnh]", "[Photo]").to_string()
-                                } else {
-                                    last_txt
-                                }),
-                        );
+                        let last_disp = if last_txt.trim().is_empty() {
+                            t(lang, "[Ảnh]", "[Photo]").to_string()
+                        } else {
+                            last_txt
+                        };
+                        chip_inner = chip_inner.child(render_inline_preview_text(
+                            &self.store,
+                            &last_disp,
+                            12.0,
+                            hex(0xdbe4f5),
+                            FontWeight::NORMAL,
+                            cx,
+                        ));
                         if n > 1 {
                             chip_inner = chip_inner.child(
                                 div()
@@ -2565,11 +2579,13 @@ impl Render for LightboxView {
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, _, cx| {
-                                // Click chip để ghim mở panel, không tự tắt khi rời chuột.
+                                // Click chip để ghim mở panel, không tự tắt khi rời chuột;
+                                // đồng thời bỏ khung chat trả lời đang hiển thị.
                                 this.rail_pinned = !this.rail_pinned;
                                 this.rail_expanded = this.rail_pinned
                                     || this.rail_hover_chip
                                     || this.rail_hover_panel;
+                                this.close_reply_composer_quick(cx);
                                 cx.notify();
                             }))
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -2729,6 +2745,7 @@ impl Render for LightboxView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.rail_pinned = false;
                     this.rail_expanded = false;
+                    this.close_reply_composer_quick(cx);
                     cx.notify();
                 }))
                 .child(icon(IconKind::Reply, 14.0, hex(0xeef3fb)))
@@ -2767,9 +2784,17 @@ impl Render for LightboxView {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
+                        let mut changed = false;
                         if !this.rail_pinned {
                             this.rail_pinned = true;
                             this.rail_expanded = true;
+                            changed = true;
+                        }
+                        // Click vào vùng phản hồi liên quan cũng bỏ khung chat trả lời.
+                        if this.close_reply_composer_quick(cx) {
+                            changed = true;
+                        }
+                        if changed {
                             cx.notify();
                         }
                     }),
@@ -2816,7 +2841,15 @@ impl Render for LightboxView {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            if this.close_reply_composer_quick(cx) {
+                                cx.notify();
+                            }
+                        }),
+                    );
                 crate::ui::bubbles::set_bubble_pane_width_override(Some(360.0));
                 crate::ui::bubbles::set_bubble_quote_image_target(&item.msg_id, &item.cli_id);
                 let is_group = {
@@ -2962,13 +2995,14 @@ impl Render for LightboxView {
                                                         .child(fmt_time(row_ts)),
                                                 ),
                                         )
-                                        .child(
-                                            div()
-                                                .text_size(px(12.5))
-                                                .line_height(px(17.0))
-                                                .text_color(hex(0xdbe4f5))
-                                                .child(row_text),
-                                        ),
+                                        .child(render_inline_preview_text(
+                                            &self.store,
+                                            &row_text,
+                                            12.5,
+                                            hex(0xdbe4f5),
+                                            FontWeight::NORMAL,
+                                            cx,
+                                        )),
                                 )
                                 .child(
                                     div()
