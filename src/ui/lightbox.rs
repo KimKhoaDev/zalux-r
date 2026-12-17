@@ -2550,9 +2550,9 @@ impl Render for LightboxView {
             None
         } else {
             let rail_w = 360.0_f32;
-            let rail_bottom = bottom_stack_h
-                + 62.0
-                + if self.reply_open { 190.0 } else { 0.0 };
+            // Chừa cố định khoảng cho composer trả lời để mở/đóng composer không
+            // đẩy danh sách phản hồi lên/xuống.
+            let rail_bottom = bottom_stack_h + 62.0 + 190.0;
             let rail_h_full = (vh - top_bar_h - rail_bottom - 12.0)
                 .clamp(160.0, 460.0);
             let hdr = div()
@@ -2655,7 +2655,7 @@ impl Render for LightboxView {
                     .gap(px(2.0))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
                 crate::ui::bubbles::set_bubble_pane_width_override(Some(340.0));
-                crate::ui::bubbles::set_bubble_hide_quote(true);
+                crate::ui::bubbles::set_bubble_quote_image_target(&item.msg_id, &item.cli_id);
                 let is_group = {
                     let s = self.store.read(cx);
                     s.threads
@@ -2708,7 +2708,7 @@ impl Render for LightboxView {
                                 || !same_side(&related_snapshot[pos - 1], m);
                             let last = pos + 1 >= related_snapshot.len()
                                 || !same_side(m, &related_snapshot[pos + 1]);
-                            inner = inner.child(crate::ui::bubbles::render_message_row(
+                            let row_el = crate::ui::bubbles::render_message_row(
                                 &self.store,
                                 &crate::ui::rows::Row::Msg {
                                     idx: gi,
@@ -2724,7 +2724,52 @@ impl Render for LightboxView {
                                 pal,
                                 window,
                                 cx,
-                            ));
+                            );
+                            // Nút trả lời nhanh luôn thấy cho từng tin trong panel phản hồi
+                            // (đặt sát mép đối diện bong bóng để không che nội dung).
+                            let st_quick_lb = self.store.clone();
+                            let quick_msg = m.clone();
+                            let quick_btn = div()
+                                .id(SharedString::from(format!(
+                                    "lb-rel-quick-{}-{}",
+                                    m.ts, m.cli_id
+                                )))
+                                .absolute()
+                                .when(m.mine, |el| el.left(px(2.0)))
+                                .when(!m.mine, |el| el.right(px(2.0)))
+                                .top(px(16.0))
+                                .size(px(22.0))
+                                .rounded_full()
+                                .bg(hexa(0x0b1220, 0.72))
+                                .border_1()
+                                .border_color(hexa(0xffffff, 0.14))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(t(lang, "Trả lời nhanh", "Quick reply"))
+                                        .build(window, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    st_quick_lb.update(cx, |s, cx| {
+                                        s.reply_to = Some(quick_msg.clone());
+                                        cx.notify();
+                                    });
+                                })
+                                .child(icon(IconKind::Reply, 12.0, hex(0xe2e8f0)));
+                            inner = inner.child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .child(row_el)
+                                    .child(quick_btn),
+                            );
                         }
                         None => {
                             let row_sender = if m.mine {
@@ -2834,7 +2879,7 @@ impl Render for LightboxView {
                     }
                 }
                 crate::ui::bubbles::set_bubble_pane_width_override(None);
-                crate::ui::bubbles::set_bubble_hide_quote(false);
+                crate::ui::bubbles::set_bubble_quote_image_target("", "");
                 if self.related_loading && self.related.is_empty() {
                     inner = inner.child(
                         div()

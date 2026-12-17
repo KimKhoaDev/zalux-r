@@ -1495,6 +1495,10 @@ thread_local! {
     /// Ẩn khối quote trong bong bóng khi render ở rail "Phản hồi liên quan" của lightbox
     /// (mọi tin trong rail đều là trả lời ảnh đang xem nên quote gây trùng lặp/rối).
     static BUBBLE_HIDE_QUOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Ẩn riêng quote trỏ trực tiếp tới ảnh đang xem; reply lồng nhau (trả lời tin khác)
+    /// vẫn hiện tag trích dẫn để biết đang trả lời ai.
+    static BUBBLE_QUOTE_IMAGE_TARGET: std::cell::RefCell<(String, String)> =
+        const { std::cell::RefCell::new((String::new(), String::new())) };
     /// Mép trên (tọa độ Y cửa sổ) của khung Composer để không vẽ đè nút thả cảm xúc `rx-defer`
     /// lên trên chatbox khi bong bóng tin nhắn bị cuộn chìm một phần phía sau chatbox.
     static CHAT_COMPOSER_TOP_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
@@ -1507,9 +1511,16 @@ pub fn set_bubble_pane_width_override(w: Option<f32>) {
     BUBBLE_PANE_W_OVERRIDE.with(|c| c.set(w));
 }
 
-/// Ẩn/hiện khối quote khi render bong bóng (dùng cho rail phản hồi liên quan).
+/// Ẩn/hiện toàn bộ khối quote khi render bong bóng (dùng cho rail phản hồi liên quan).
 pub fn set_bubble_hide_quote(hide: bool) {
     BUBBLE_HIDE_QUOTE.with(|c| c.set(hide));
+}
+
+/// Đặt id ảnh gốc đang xem: quote trỏ tới ảnh này bị ẩn, quote tới tin khác vẫn hiện.
+pub fn set_bubble_quote_image_target(msg_id: &str, cli_id: &str) {
+    BUBBLE_QUOTE_IMAGE_TARGET.with(|c| {
+        *c.borrow_mut() = (msg_id.to_string(), cli_id.to_string());
+    });
 }
 
 pub fn set_chat_composer_top_y(y: f32) {
@@ -1842,7 +1853,12 @@ pub fn render_message_row(
             {
                 None
             } else {
-                quote_of(&msg)
+                quote_of(&msg).filter(|q| {
+                    let (mid, cid) = BUBBLE_QUOTE_IMAGE_TARGET
+                        .with(|c| c.borrow().clone());
+                    !((!mid.is_empty() && q.msg_id == mid)
+                        || (!cid.is_empty() && q.cli_id == cid))
+                })
             };
             let single_media_caption = if is_single_media {
                 api::photo_caption_of(&msg)

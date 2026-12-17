@@ -3867,29 +3867,17 @@ fn merge_call_content(old: &str, new: &str) -> String {
         cli_msg_id: &str,
     ) -> Result<Vec<Value>, String> {
         let thread_id = thread_id.trim();
-        let mut patterns: Vec<String> = Vec::new();
-        for id in [msg_id.trim(), cli_msg_id.trim()] {
-            if id.is_empty() || id == "0" {
-                continue;
-            }
-            for key in ["msgId", "cliMsgId", "qmsgId", "globalMsgId"] {
-                patterns.push(format!("%\"{key}\":\"{id}\"%"));
-                patterns.push(format!("%\"{key}\": \"{id}\"%"));
+        let root_msg = msg_id.trim();
+        let root_cli = cli_msg_id.trim();
+        let mut frontier: Vec<String> = Vec::new();
+        for id in [root_msg, root_cli] {
+            if !id.is_empty() && id != "0" && !frontier.iter().any(|x| x == id) {
+                frontier.push(id.to_string());
             }
         }
-        if thread_id.is_empty() || patterns.is_empty() {
+        if thread_id.is_empty() || frontier.is_empty() {
             return Ok(Vec::new());
         }
-        let cond = patterns
-            .iter()
-            .map(|_| "content LIKE ?")
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        let sql = format!(
-            "SELECT direction, text, sender, COALESCE(sender_uid,''), ts, msg_type, content, \
-                    COALESCE(msg_id,''), COALESCE(cli_msg_id,''), COALESCE(hidden,0), COALESCE(trashed,0) \
-             FROM messages WHERE thread_id = ?1 AND ({cond}) ORDER BY ts DESC LIMIT 200"
-        );
         self.with_read(|conn| -> Result<Vec<Value>, String> {
             let mut deleted = deleted_msg_ids_from_conn(conn, thread_id);
             if let Ok(g) = self.deleted_ids.lock() {
@@ -3897,64 +3885,127 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     deleted.insert(k.clone());
                 }
             }
-            let mut wide = true;
-            let mut stmt = match conn.prepare_cached(&sql) {
-                Ok(s) => s,
-                Err(_) => {
-                    // DB cũ thiếu sender_uid/hidden/trashed: giữ nguyên số lượng cột bằng hằng số
-                    // để chỉ số cột trong closure không đổi.
-                    wide = false;
-                    let sql2 = sql
-                        .replace("COALESCE(sender_uid,''),", "'',")
-                        .replace("COALESCE(hidden,0), COALESCE(trashed,0)", "0, 0");
-                    conn.prepare_cached(&sql2).map_err(|e| e.to_string())?
+            let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut next_seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            next_seen_ids.insert(root_msg.to_string());
+            next_seen_ids.insert(root_cli.to_string());
+            let mut collected: Vec<(
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                String,
+                String,
+                String,
+                bool,
+                bool,
+            )> = Vec::new();
+            let mut depth = 0usize;
+            while !frontier.is_empty() && depth < 8 && collected.len() < 50 {
+                depth += 1;
+                let mut patterns: Vec<String> = Vec::new();
+                for id in &frontier {
+                    for key in ["msgId", "cliMsgId", "qmsgId", "globalMsgId"] {
+                        patterns.push(format!("%\"{key}\":\"{id}\"%"));
+                        patterns.push(format!("%\"{key}\": \"{id}\"%"));
+                    }
                 }
-            };
-            let mut params: Vec<String> = vec![thread_id.to_string()];
-            for p in &patterns {
-                params.push(p.clone());
-            }
-            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-            let rows = stmt
-                .query_map(rusqlite::params_from_iter(refs.iter()), |r| {
-                    let sender_uid: String = if wide {
-                        r.get::<_, String>(3).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    let hidden: bool = wide && r.get::<_, i64>(9).unwrap_or(0) == 1;
-                    let trashed: bool = wide && r.get::<_, i64>(10).unwrap_or(0) == 1;
-                    Ok((
-                        r.get::<_, String>(0).unwrap_or_default(),
-                        r.get::<_, String>(1).unwrap_or_default(),
-                        r.get::<_, String>(2).unwrap_or_default(),
-                        sender_uid,
-                        r.get::<_, i64>(4).unwrap_or(0),
-                        r.get::<_, String>(5).unwrap_or_default(),
-                        r.get::<_, String>(6).unwrap_or_default(),
-                        r.get::<_, String>(7).unwrap_or_default(),
-                        r.get::<_, String>(8).unwrap_or_default(),
-                        hidden,
+                if patterns.is_empty() {
+                    break;
+                }
+                let cond = patterns
+                    .iter()
+                    .map(|_| "content LIKE ?")
+                    .collect::<Vec<_>>()
+                    .join(" OR ");
+                let sql = format!(
+                    "SELECT direction, text, sender, COALESCE(sender_uid,''), ts, msg_type, content, \
+                            COALESCE(msg_id,''), COALESCE(cli_msg_id,''), COALESCE(hidden,0), COALESCE(trashed,0) \
+                     FROM messages WHERE thread_id = ?1 AND ({cond}) ORDER BY ts DESC LIMIT 200"
+                );
+                let mut wide = true;
+                let mut stmt = match conn.prepare_cached(&sql) {
+                    Ok(s) => s,
+                    Err(_) => {
+                        wide = false;
+                        let sql2 = sql
+                            .replace("COALESCE(sender_uid,''),", "'',")
+                            .replace("COALESCE(hidden,0), COALESCE(trashed,0)", "0, 0");
+                        conn.prepare_cached(&sql2).map_err(|e| e.to_string())?
+                    }
+                };
+                let mut params: Vec<String> = vec![thread_id.to_string()];
+                for p in &patterns {
+                    params.push(p.clone());
+                }
+                let refs: Vec<&dyn rusqlite::ToSql> =
+                    params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+                let rows = stmt
+                    .query_map(rusqlite::params_from_iter(refs.iter()), |r| {
+                        let sender_uid: String = if wide {
+                            r.get::<_, String>(3).unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        let hidden: bool = wide && r.get::<_, i64>(9).unwrap_or(0) == 1;
+                        let trashed: bool = wide && r.get::<_, i64>(10).unwrap_or(0) == 1;
+                        Ok((
+                            r.get::<_, String>(0).unwrap_or_default(),
+                            r.get::<_, String>(1).unwrap_or_default(),
+                            r.get::<_, String>(2).unwrap_or_default(),
+                            sender_uid,
+                            r.get::<_, i64>(4).unwrap_or(0),
+                            r.get::<_, String>(5).unwrap_or_default(),
+                            r.get::<_, String>(6).unwrap_or_default(),
+                            r.get::<_, String>(7).unwrap_or_default(),
+                            r.get::<_, String>(8).unwrap_or_default(),
+                            hidden,
+                            trashed,
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                drop(stmt);
+                let mut next_frontier: Vec<String> = Vec::new();
+                for row in rows {
+                    let (dir, text, sender, sender_uid, ts, msg_type, content, mid, cid, hidden, trashed) =
+                        row;
+                    if trashed {
+                        continue;
+                    }
+                    let is_root = (!root_msg.is_empty() && mid == root_msg)
+                        || (!root_cli.is_empty() && cid == root_cli);
+                    if is_root || is_deleted(&deleted, &mid, &cid) {
+                        continue;
+                    }
+                    let dedupe_key = format!("{mid}|{cid}|{ts}|{text}");
+                    if !seen_keys.insert(dedupe_key) {
+                        continue;
+                    }
+                    if !mid.is_empty() && next_seen_ids.insert(mid.clone()) {
+                        next_frontier.push(mid.clone());
+                    }
+                    if !cid.is_empty() && next_seen_ids.insert(cid.clone()) {
+                        next_frontier.push(cid.clone());
+                    }
+                    collected.push((
+                        dir, text, sender, sender_uid, ts, msg_type, content, mid, cid, hidden,
                         trashed,
-                    ))
-                })
-                .map_err(|e| e.to_string())?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            drop(stmt);
+                    ));
+                    if collected.len() >= 50 {
+                        break;
+                    }
+                }
+                frontier = next_frontier;
+            }
+            collected.sort_by_key(|r| r.4);
             let mut out: Vec<Value> = Vec::new();
-            for (dir, text, sender, sender_uid, ts, msg_type, content, mid, cid, hidden, trashed) in rows {
-                if trashed {
-                    continue;
-                }
-                let self_hit = (!msg_id.trim().is_empty() && mid == msg_id.trim())
-                    || (!cli_msg_id.trim().is_empty() && cid == cli_msg_id.trim());
-                if self_hit {
-                    continue;
-                }
-                if is_deleted(&deleted, &mid, &cid) {
-                    continue;
-                }
+            for (dir, text, sender, sender_uid, ts, msg_type, content, mid, cid, hidden, _trashed) in
+                collected
+            {
                 out.push(serde_json::json!({
                     "from": dir,
                     "text": text,
@@ -3971,7 +4022,6 @@ fn merge_call_content(old: &str, new: &str) -> String {
                     break;
                 }
             }
-            out.reverse();
             Ok(out)
         })
         .flatten()
@@ -10007,6 +10057,51 @@ mod tests {
         // Không có id -> rỗng; id lạ -> rỗng.
         assert!(db.messages_quoting("t1", "", "").expect("empty").is_empty());
         assert!(db.messages_quoting("t1", "khong-ton-tai", "").expect("none").is_empty());
+    }
+
+    #[test]
+    fn messages_quoting_collects_nested_replies() {
+        let dir = TempDir::new("quoting-nested");
+        let db = Db::open(&dir.0).expect("open db");
+        db.cache_message("t1", "them", "An", "[Ảnh]", 1000, Some("m1"), Some("c1"), "chat.photo", "");
+        db.cache_message(
+            "t1",
+            "them",
+            "Bình",
+            "reply gốc",
+            2000,
+            Some("m2"),
+            Some("c2"),
+            "webchat",
+            r#"{"text":"reply gốc","quote":{"msgId":"m1"}}"#,
+        );
+        db.cache_message(
+            "t1",
+            "me",
+            "Tôi",
+            "reply lồng 1",
+            3000,
+            Some("m3"),
+            Some("c3"),
+            "webchat",
+            r#"{"text":"reply lồng 1","quote":{"msgId":"m2"}}"#,
+        );
+        db.cache_message(
+            "t1",
+            "them",
+            "Bình",
+            "reply lồng 2",
+            4000,
+            Some("m4"),
+            Some("c4"),
+            "webchat",
+            r#"{"text":"reply lồng 2","quote":{"cliMsgId":"c3"}}"#,
+        );
+        db.cache_message("t1", "them", "An", "không liên quan", 5000, Some("m5"), Some("c5"), "webchat", "");
+
+        let rows = db.messages_quoting("t1", "m1", "c1").expect("query");
+        let ids: Vec<&str> = rows.iter().filter_map(|r| r["msgId"].as_str()).collect();
+        assert_eq!(ids, vec!["m2", "m3", "m4"], "phải gom đệ quy mọi nhánh trả lời");
     }
 
     #[test]
