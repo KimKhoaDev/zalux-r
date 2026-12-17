@@ -598,6 +598,42 @@ impl LightboxView {
         self.schedule_post_close_reclaim(cx);
     }
 
+    /// Bấm ra ngoài để bỏ nhanh từng lớp overlay (picker → huỷ reply → tắt panel ghim).
+    /// Lightbox vẫn mở — chỉ nút X cửa sổ hoặc Esc mới đóng hẳn.
+    fn dismiss_overlays_quick(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.store.read(cx).sticker_open {
+            self.store.update(cx, |s, cx| {
+                s.sticker_open = false;
+                s.sticker_keep_open = false;
+                cx.notify();
+            });
+            return true;
+        }
+        if self.store.read(cx).react_for.is_some() {
+            self.store.update(cx, |s, cx| {
+                s.close_popovers();
+                cx.notify();
+            });
+            return true;
+        }
+        if self.reply_open {
+            chat_actions::clear_reply_and_draft(self.store.clone(), cx);
+            self.reply_open = false;
+            self.reply_target = None;
+            self.reply_seen_key.clear();
+            return true;
+        }
+        if self.rail_expanded || self.rail_pinned {
+            self.rail_pinned = false;
+            self.rail_expanded = false;
+            self.rail_hover_chip = false;
+            self.rail_hover_panel = false;
+            self.rail_close_seq = self.rail_close_seq.wrapping_add(1);
+            return true;
+        }
+        false
+    }
+
     /// Chuyển media: tắt ghim panel phản hồi và đóng khung chat trả lời đang hiển thị.
     fn reset_overlays_for_slide_change(&mut self, cx: &mut Context<Self>) {
         let had_reply = self.reply_open || self.reply_target.is_some();
@@ -1832,7 +1868,13 @@ impl Render for LightboxView {
                                     this.down_on_media = true;
                                 }),
                             )
-                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.drag_moved {
+                                    this.dismiss_overlays_quick(cx);
+                                }
+                                this.drag_moved = false;
+                            }))
                             .child(
                                 img(ImageSource::Render(arc_img))
                                     .w(px(fit_w))
@@ -2020,16 +2062,31 @@ impl Render for LightboxView {
                     }
                 }),
             )
-            .on_click(cx.listener(|this, _ev: &gpui::ClickEvent, window, cx| {
+            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.backdrop_down_pos = None;
+                let down = this.backdrop_down_pos.take();
+                let moved = this.drag_moved;
+                this.drag_moved = false;
                 // Click nền không đóng lightbox (tránh nhầm thao tác); chỉ đóng bằng
                 // nút X cửa sổ hoặc Esc. Video fullscreen thì click để thoát fullscreen.
+                // Còn lại: bấm ra ngoài (click sạch, không kéo pan) bỏ nhanh overlay
+                // như nút Bỏ — picker → huỷ reply → tắt panel ghim.
                 if this.video_fullscreen {
                     this.video_fullscreen = false;
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
                     }
+                    cx.notify();
+                    return;
+                }
+                let clean = !moved
+                    && (down.is_none()
+                        || down.is_some_and(|(x0, y0)| {
+                            let x1 = logical(ev.position().x) as f64;
+                            let y1 = logical(ev.position().y) as f64;
+                            (x1 - x0).abs() <= 6.0 && (y1 - y0).abs() <= 6.0
+                        }));
+                if clean && this.dismiss_overlays_quick(cx) {
                     cx.notify();
                 }
             }))
