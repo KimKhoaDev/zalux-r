@@ -118,6 +118,8 @@ pub struct LightboxView {
     pan_y: f64,
     pan_drag: Option<(f64, f64, f64, f64)>,
     down_on_media: bool,
+    /// Đã kéo pan quá ngưỡng trong lượt nhấn hiện tại (click sau drag không toggle play/zoom).
+    drag_moved: bool,
     backdrop_down_pos: Option<(f64, f64)>,
     last_slide_key: String,
     was_open: bool,
@@ -183,6 +185,7 @@ impl LightboxView {
                 this.pan_y = 0.0;
                 this.pan_drag = None;
                 this.down_on_media = false;
+                this.drag_moved = false;
                 this.backdrop_down_pos = None;
                 this.last_slide_key.clear();
                 this.cached_matched_msg_idx = None;
@@ -335,6 +338,7 @@ impl LightboxView {
             pan_y: 0.0,
             pan_drag: None,
             down_on_media: false,
+            drag_moved: false,
             backdrop_down_pos: None,
             last_slide_key: String::new(),
             was_open: false,
@@ -1216,9 +1220,19 @@ impl Render for LightboxView {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| {
+                        this.down_on_media = true;
+                    }),
+                )
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     view_toggle.update(cx, |this, cx| {
+                        if this.drag_moved {
+                            this.drag_moved = false;
+                            return;
+                        }
                         this.video_player.toggle_play();
                         cx.notify();
                     });
@@ -1661,7 +1675,6 @@ impl Render for LightboxView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
@@ -1887,6 +1900,7 @@ impl Render for LightboxView {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                     cx.stop_propagation();
+                    this.drag_moved = false;
                     let on_media = std::mem::take(&mut this.down_on_media);
                     let mx = logical(ev.position.x) as f64;
                     let my = logical(ev.position.y) as f64;
@@ -1922,6 +1936,9 @@ impl Render for LightboxView {
                 }
                 let mx = logical(ev.position.x) as f64;
                 let my = logical(ev.position.y) as f64;
+                if (mx - sx).abs() + (my - sy).abs() > 6.0 {
+                    this.drag_moved = true;
+                }
                 this.pan_x = m::clamp_pan(tx0 + (mx - sx));
                 this.pan_y = m::clamp_pan(ty0 + (my - sy));
                 cx.notify();
@@ -2872,14 +2889,14 @@ impl Render for LightboxView {
         // người gửi lên và không làm vùng ảnh co lại khi mở.
         let reply_bar: Option<AnyElement> = if self.reply_open && show_bottom {
             self.ensure_composer(window, cx);
-            // Nếu panel phản hồi đang mở, composer né sang trái panel thay vì đẩy panel lên.
-            let composer_shift = if rail_active { 376.0 } else { 0.0 };
-            let bar_w = (vw - 32.0 - composer_shift).clamp(260.0, 620.0);
+            // Composer căn phải và chèn lên trên panel phản hồi (render sau panel trong
+            // stage-area) thay vì né sang trái làm panel bị đẩy/tránh chỗ.
+            let bar_w = (vw - 32.0).clamp(260.0, 620.0);
             self.composer.clone().map(|comp| {
                 div()
                     .id("lb-reply-bar")
                     .absolute()
-                    .right(px(16.0 + composer_shift))
+                    .right(px(16.0))
                     .bottom(px(bottom_stack_h + 64.0))
                     .w(px(bar_w))
                     .rounded(px(14.0))
