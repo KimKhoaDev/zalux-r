@@ -1555,7 +1555,9 @@ impl Render for RootShell {
         let composer_el = self.composer.clone().into_any_element();
         // Picker thuộc cửa sổ nào thì vẽ ở cửa sổ đó (mở từ chat chính thì hiện ở đây
         // kể cả khi cửa sổ lightbox đang mở nền).
-        let picker_el = if sticker_open && !self.store.read(cx).picker_in_lightbox {
+        let picker_el = if sticker_open
+            && (!self.store.read(cx).picker_in_lightbox || window.is_window_active())
+        {
             Some(self.picker.clone().into_any_element())
         } else {
             None
@@ -2435,7 +2437,10 @@ impl Render for RootShell {
         // Khi lightbox ở cửa sổ riêng, ba menu này vẽ trong cửa sổ lightbox thay vì
         // cửa sổ chính (tránh picker/menu cũ bất ngờ hiện lại ở cửa sổ chính khi đóng lightbox).
         let lb_in_window = self.store.read(cx).lightbox_in_window;
-        if !lb_in_window {
+        // Overlay vẽ ở cửa sổ đang tương tác: lightbox mở nền không chặn picker/menu
+        // ở khung chính khi người dùng quay lại cửa sổ chính.
+        let show_main_overlays = !lb_in_window || window.is_window_active();
+        if show_main_overlays {
             if let Some(m) = menu::render_message_menu(&self.store, window, cx) {
                 root = root.child(m);
             }
@@ -2443,7 +2448,7 @@ impl Render for RootShell {
         if let Some(m) = menu::render_thread_context_menu(&self.store, window, cx) {
             root = root.child(m);
         }
-        if !lb_in_window {
+        if show_main_overlays {
             if let Some(m) = menu::render_side_context_menu(&self.store, window, cx) {
                 root = root.child(gpui::deferred(m).with_priority(65));
             }

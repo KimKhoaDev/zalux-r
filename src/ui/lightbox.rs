@@ -3451,14 +3451,16 @@ impl Render for LightboxView {
 
         // --- Tầng overlay như cửa sổ chính: menu tin nhắn (rail), menu chuột phải ảnh,
         // picker cảm xúc đầy đủ — trước đây chỉ cửa sổ chính vẽ nên ở cửa sổ riêng bị mất.
-        if let Some(m) = crate::ui::menu::render_message_menu(&self.store, window, cx) {
-            root = root.child(m);
-        }
-        if let Some(m) = crate::ui::menu::render_side_context_menu(&self.store, window, cx) {
-            root = root.child(gpui::deferred(m).with_priority(65));
-        }
-        if let Some(m) = crate::ui::menu::render_quick_react_bar(&self.store, window, cx) {
-            root = root.child(gpui::deferred(m).with_priority(65));
+        if window.is_window_active() {
+            if let Some(m) = crate::ui::menu::render_message_menu(&self.store, window, cx) {
+                root = root.child(m);
+            }
+            if let Some(m) = crate::ui::menu::render_side_context_menu(&self.store, window, cx) {
+                root = root.child(gpui::deferred(m).with_priority(65));
+            }
+            if let Some(m) = crate::ui::menu::render_quick_react_bar(&self.store, window, cx) {
+                root = root.child(gpui::deferred(m).with_priority(65));
+            }
         }
 
         // Picker Sticker/Emoji/GIF trong lightbox: vẽ ngay phía trên composer trả lời
@@ -3473,7 +3475,7 @@ impl Render for LightboxView {
                     s.sticker_keep_open,
                 )
             };
-            if picker_open && in_window {
+            if picker_open && in_window && window.is_window_active() {
                 if !keep_open {
                     self.store.update(cx, |s, cx| {
                         s.sticker_keep_open = true;

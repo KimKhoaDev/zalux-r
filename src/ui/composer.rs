@@ -2634,11 +2634,16 @@ impl ComposerView {
                             .take()
                             .is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(400))
                         {
+                            // Picker đang thuộc cửa sổ này thì đóng; đang thuộc cửa sổ kia
+                            // thì chuyển picker sang cửa sổ vừa bấm thay vì đóng mất.
+                            let owned_here = this.store.read(cx).picker_in_lightbox
+                                == this.in_lightbox_window;
                             this.store.update(cx, |s, cx| {
-                                if s.sticker_open {
+                                s.picker_in_lightbox = this.in_lightbox_window;
+                                if owned_here && s.sticker_open {
                                     s.sticker_open = false;
-                                    cx.notify();
                                 }
+                                cx.notify();
                             });
                         } else {
                             let cur_tab = this.store.read(cx).pick_tab;
