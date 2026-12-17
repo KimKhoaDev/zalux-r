@@ -2199,7 +2199,7 @@ pub fn render_message_row(
 
             // Pill cảm xúc neo góc dưới-phải bong bóng (khớp chat.zalo.me & main)
             let rx_pills = if !is_recalled {
-                render_reaction_pills(store, msg_idx, &msg, is_row_hovered, pal, cx)
+                render_reaction_pills(store, msg_idx, &msg, is_row_hovered, pal, false, cx)
             } else {
                 None
             };
