@@ -6743,6 +6743,7 @@ fn push_rtf_run_into_row(
                             for (ci, uchunk) in split_url_wrap_chunks(url).into_iter().enumerate() {
                                 let url_owned = url.to_string();
                                 let st_hov = store.clone();
+                                let st_link = store.clone();
                                 let lkey_hov = link_key.clone();
                                 let link_id = ElementId::Name(SharedString::from(format!(
                                     "rtf-lnk-{seed:x}-{line_idx}-{}-{ci}",
@@ -6769,7 +6770,7 @@ fn push_rtf_run_into_row(
                                     })
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
-                                        crate::app::open_external(&url_owned);
+                                        crate::app::social_actions::open_link(&st_link, &url_owned, cx);
                                     });
                                 if run.bold {
                                     el = el.font_weight(FontWeight::BOLD);
@@ -7432,6 +7433,7 @@ fn push_inline_parts_into_row(
                             for (ci, uchunk) in split_url_wrap_chunks(url).into_iter().enumerate() {
                                 let url_owned = url.to_string();
                                 let st_hov = store.clone();
+                                let st_link = store.clone();
                                 let lkey_hov = link_key.clone();
                                 let link_id = ElementId::Name(SharedString::from(format!(
                                     "bub-link-{seed:x}-{line_idx}-{}-{ci}",
@@ -7459,7 +7461,7 @@ fn push_inline_parts_into_row(
                                         })
                                         .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
-                                            crate::app::open_external(&url_owned);
+                                            crate::app::social_actions::open_link(&st_link, &url_owned, cx);
                                         })
                                         .child(uchunk.to_string()),
                                 );
