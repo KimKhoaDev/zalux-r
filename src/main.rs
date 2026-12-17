@@ -191,7 +191,7 @@ fn sync_lightbox_window(
             return;
         }
         let saved = api::lightbox_window_bounds()
-            .filter(|&(_, _, w, h, _)| w >= 1280.0 && h >= 800.0);
+            .filter(|&(_, _, w, h, _)| w >= 960.0 && h >= 640.0);
         let (mut bounds, maximized) = match saved {
             Some((x, y, w, h, max)) => (
                 Bounds::new(
@@ -258,12 +258,9 @@ fn sync_lightbox_window(
                     s.handle = None;
                     s.opening = false;
                 }
-                // Đóng ảnh khi đang trả lời/trích dẫn: xoá luôn reply + nháp soạn
-                // để khung chat chính không còn treo thanh trích dẫn/nội dung dở.
-                let had_reply = store_close.read(cx).reply_to.is_some();
-                if had_reply {
-                    app::chat_actions::clear_reply_and_draft(store_close.clone(), cx);
-                }
+                // Việc xoá reply/nháp khi đóng do LightboxView tự xử lý qua observer
+                // `lightbox -> None` (chỉ khi khung trả lời đang mở trong lightbox);
+                // không xoá ở đây để tránh đụng nháp của khung chat chính.
                 store_close.update(cx, |s, cx| {
                     s.lightbox = None;
                     s.lightbox_in_window = false;
@@ -272,7 +269,7 @@ fn sync_lightbox_window(
                 true
             });
             let view =
-                cx.new(|cx| ui::lightbox::LightboxView::new(store_entity.clone(), window, cx));
+                cx.new(|cx| ui::lightbox::LightboxView::new(store_entity.clone(), window, cx, true));
             cx.new(|cx| Root::new(view, window, cx))
         });
         let slot_spawn = slot.clone();
@@ -302,7 +299,10 @@ fn sync_lightbox_window(
             Err(err) => {
                 tracing::error!("Không thể mở cửa sổ lightbox: {err:?}");
                 slot_spawn.borrow_mut().opening = false;
+                // Đóng luôn state lightbox để observer không tự thử mở lại vô hạn;
+                // người dùng bấm lại ảnh sẽ mở lại từ đầu.
                 store_flag.update(cx, |s, cx| {
+                    s.lightbox = None;
                     s.lightbox_in_window = false;
                     cx.notify();
                 });

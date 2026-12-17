@@ -176,7 +176,7 @@ impl Focusable for LightboxView {
 }
 
 impl LightboxView {
-    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>, separate_window: bool) -> Self {
         let focus_handle = cx.focus_handle();
         let sub = cx.observe(&store, |this, store, cx| {
             let open = store.read(cx).lightbox.is_some();
@@ -199,10 +199,14 @@ impl LightboxView {
                 if had_reply {
                     chat_actions::clear_reply_and_draft(this.store.clone(), cx);
                 }
-                if store.read(cx).sticker_open || store.read(cx).sticker_keep_open {
+                if store.read(cx).sticker_open
+                    || store.read(cx).sticker_keep_open
+                    || store.read(cx).picker_in_lightbox
+                {
                     store.update(cx, |s, cx| {
                         s.sticker_open = false;
                         s.sticker_keep_open = false;
+                        s.picker_in_lightbox = false;
                         cx.notify();
                     });
                 }
@@ -299,7 +303,11 @@ impl LightboxView {
         // cuối là chưa đủ vì `window_bounds()` lúc đóng trên Wayland có thể chưa kịp
         // phản ánh lần resize/move cuối — và tuyệt đối bỏ qua khung < mức tối thiểu
         // để không ghi đè kích thước tốt bằng khung 1×1 lúc cửa sổ chưa configure xong.
-        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+        // Chỉ entity thuộc cửa sổ lightbox riêng mới được lưu hình học: entity overlay
+        // trong cửa sổ chính (separate_window=false) đăng ký observer sẽ ghi hình học
+        // cửa sổ chính vào setting lightbox mỗi khi cửa sổ chính thay đổi kích thước.
+        let bounds_sub = if separate_window {
+            cx.observe_window_bounds(window, |this, window, cx| {
             if !this.store.read(cx).lightbox_in_window {
                 return;
             }
@@ -340,7 +348,10 @@ impl LightboxView {
                 }
             })
             .detach();
-        });
+            })
+        } else {
+            cx.observe(&store, |_, _, _| {})
+        };
         Self {
             store,
             focus_handle,
@@ -520,7 +531,7 @@ impl LightboxView {
             return;
         }
         let store = self.store.clone();
-        let comp = cx.new(|cx| crate::ui::composer::ComposerView::new(store, window, cx));
+        let comp = cx.new(|cx| crate::ui::composer::ComposerView::new(store, window, cx, true));
         self.composer = Some(comp);
     }
 
@@ -549,12 +560,16 @@ impl LightboxView {
         self.related_for = key.clone();
         self.related_loading = true;
         self.related.clear();
+        // Dùng chung sequence với refresh realtime: kết quả cũ hơn không được
+        // ghi đè danh sách mới hơn khi hai lần nạp về lệch thứ tự.
+        self.related_refresh_seq = self.related_refresh_seq.wrapping_add(1);
+        let seq = self.related_refresh_seq;
         cx.spawn(async move |this, cx| {
             let rows = spawn_bg(async move { api::related_replies(&tid, &msg_id, &cli_id) })
                 .await
                 .unwrap_or_default();
             this.update(cx, |this, cx| {
-                if this.last_slide_key == key {
+                if this.related_refresh_seq == seq && this.last_slide_key == key {
                     this.related = rows;
                     this.related_loading = false;
                     cx.notify();
@@ -566,9 +581,9 @@ impl LightboxView {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        let had_reply = self.reply_open
-            || self.reply_target.is_some()
-            || self.store.read(cx).reply_to.is_some();
+        // Chỉ xoá nháp khi chính lightbox đang mở khung trả lời; reply đặt ở khung
+        // chính (chưa mở trong lightbox) không bị đụng vào khi đóng ảnh.
+        let had_reply = self.reply_open || self.reply_target.is_some();
         self.stop_video();
         self.zoom = 1.0;
         self.pan_x = 0.0;
@@ -619,6 +634,7 @@ impl LightboxView {
             self.store.update(cx, |s, cx| {
                 s.sticker_open = false;
                 s.sticker_keep_open = false;
+                s.picker_in_lightbox = false;
                 cx.notify();
             });
             return true;
@@ -666,6 +682,7 @@ impl LightboxView {
             self.store.update(cx, |s, cx| {
                 s.sticker_open = false;
                 s.sticker_keep_open = false;
+                s.picker_in_lightbox = false;
                 cx.notify();
             });
         }
@@ -3344,22 +3361,9 @@ impl Render for LightboxView {
                             window.toggle_fullscreen();
                         }
                         cx.notify();
-                    } else if this.store.read(cx).sticker_open {
-                        this.store.update(cx, |s, cx| {
-                            s.sticker_open = false;
-                            s.sticker_keep_open = false;
-                            cx.notify();
-                        });
-                        cx.notify();
-                    } else if this.reply_open {
-                        chat_actions::clear_reply_and_draft(this.store.clone(), cx);
-                        this.reply_open = false;
-                        this.reply_target = None;
-                        this.reply_seen_key.clear();
-                        cx.notify();
-                    } else if this.rail_expanded {
-                        this.rail_pinned = false;
-                        this.rail_expanded = false;
+                    } else if this.dismiss_overlays_quick(cx) {
+                        // Esc đóng từng lớp overlay (picker sticker/cảm xúc → huỷ reply
+                        // → tắt panel ghim) trước khi đóng hẳn lightbox.
                         cx.notify();
                     } else {
                         this.close(cx);
@@ -3463,7 +3467,11 @@ impl Render for LightboxView {
         {
             let (picker_open, in_window, keep_open) = {
                 let s = self.store.read(cx);
-                (s.sticker_open, s.lightbox_in_window, s.sticker_keep_open)
+                (
+                    s.sticker_open && s.picker_in_lightbox,
+                    s.lightbox_in_window,
+                    s.sticker_keep_open,
+                )
             };
             if picker_open && in_window {
                 if !keep_open {
@@ -3492,9 +3500,13 @@ impl Render for LightboxView {
                     )
                     .with_priority(66));
                 }
-            } else if keep_open && in_window && !picker_open {
+            } else if (keep_open || self.store.read(cx).picker_in_lightbox)
+                && in_window
+                && !self.store.read(cx).sticker_open
+            {
                 self.store.update(cx, |s, cx| {
                     s.sticker_keep_open = false;
+                    s.picker_in_lightbox = false;
                     cx.notify();
                 });
             }

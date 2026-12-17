@@ -2371,6 +2371,15 @@ pub fn typing_ping(store: Entity<AppStore>, cx: &mut App) {
     });
 }
 
+/// Chỉ bỏ trích dẫn, giữ nguyên nháp/đính kèm đang soạn — dùng cho nút X trên thanh
+/// quote ở khung chat chính.
+pub fn cancel_reply_only(store: Entity<AppStore>, cx: &mut App) {
+    store.update(cx, |s, cx| {
+        s.reply_to = None;
+        cx.notify();
+    });
+}
+
 /// Huỷ trích dẫn/trả lời và xoá luôn nội dung đang soạn (nháp + định dạng) ở cả khung chat
 /// chính lẫn composer trong lightbox — dùng khi bấm X trên thanh quote, tắt reply trong
 /// lightbox, hoặc đóng ảnh khi đang trả lời.

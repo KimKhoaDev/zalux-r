@@ -137,7 +137,7 @@ impl RootShell {
 
         let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
         let chat = cx.new(|cx| chat::ChatPaneView::new(store.clone(), window, cx));
-        let composer = cx.new(|cx| composer::ComposerView::new(store.clone(), window, cx));
+        let composer = cx.new(|cx| composer::ComposerView::new(store.clone(), window, cx, false));
         let picker = cx.new(|cx| picker::PickerView::new(store.clone(), window, cx));
         let info = cx.new(|cx| info::InfoPanelView::new(store.clone(), window, cx));
         let contacts = cx.new(|cx| contacts::ContactsPaneView::new(store.clone(), window, cx));
@@ -159,7 +159,7 @@ impl RootShell {
             cx.new(|cx| storage_modal::StorageModalView::new(store.clone(), window, cx));
         let contact_manager =
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
-        let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx));
+        let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx, false));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
 
@@ -1553,8 +1553,9 @@ impl Render for RootShell {
 
         let info_anim_key = info_drawer_gen.wrapping_add(self.local_info_anim_gen);
         let composer_el = self.composer.clone().into_any_element();
-        // Khi lightbox ở cửa sổ riêng, picker vẽ trong cửa sổ lightbox thay vì ở đây.
-        let picker_el = if sticker_open && !self.store.read(cx).lightbox_in_window {
+        // Picker thuộc cửa sổ nào thì vẽ ở cửa sổ đó (mở từ chat chính thì hiện ở đây
+        // kể cả khi cửa sổ lightbox đang mở nền).
+        let picker_el = if sticker_open && !self.store.read(cx).picker_in_lightbox {
             Some(self.picker.clone().into_any_element())
         } else {
             None

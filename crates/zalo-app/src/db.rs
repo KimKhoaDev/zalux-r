@@ -3858,7 +3858,8 @@ fn merge_call_content(old: &str, new: &str) -> String {
     }
 
     /// Tin nhắn có trích dẫn (quote) tới `msg_id`/`cli_msg_id` cho trước trong hội thoại,
-    /// mới nhất trước (tối đa 50) — phục vụ danh sách phản hồi liên quan ở lightbox.
+    /// gom đệ quy cả reply lồng nhau rồi sắp xếp cũ→mới (tối đa 50) — phục vụ danh sách
+    /// phản hồi liên quan ở lightbox.
     /// Khớp theo chuỗi trong JSON `content` đã nhúng quote (`"msgId":"…"` / `"cliMsgId":"…"`).
     pub fn messages_quoting(
         &self,

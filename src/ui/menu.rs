@@ -1746,8 +1746,7 @@ pub fn render_side_context_menu(
                 cnt += 1;
             }
             if *from_lightbox {
-                // Trả lời nhanh ngay trong lightbox + xoay ảnh 90° (chỉ còn ở đây,
-                // thanh công cụ trên chỉ giữ zoom/đóng).
+                // Trả lời nhanh ngay trong lightbox + xoay ảnh 90° (xoay cũng có nút trên thanh công cụ).
                 let reply_found = {
                     let s = store.read(cx);
                     s.messages.iter().any(|m| {
@@ -1766,7 +1765,7 @@ pub fn render_side_context_menu(
                 cnt += 1; // Sao chép ảnh / Sao chép liên kết
             }
             if !url.is_empty() || !msg_id.is_empty() || !cli_id.is_empty() {
-                cnt += 1; // Lưu vào Cloud
+                cnt += 2; // Chuyển tiếp + Lưu vào Cloud
             }
             if *kind != SideMediaKind::Link && !url.is_empty() {
                 cnt += 1; // Lưu về máy

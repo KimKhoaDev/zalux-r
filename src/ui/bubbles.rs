@@ -1493,9 +1493,6 @@ thread_local! {
     /// Override bề rộng khung chat tạm thời khi render bong bóng ngoài luồng chat
     /// chính (rail liên quan trong cửa sổ lightbox) — đặt trước, xoá ngay sau khi dựng.
     static BUBBLE_PANE_W_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
-    /// Ẩn khối quote trong bong bóng khi render ở rail "Phản hồi liên quan" của lightbox
-    /// (mọi tin trong rail đều là trả lời ảnh đang xem nên quote gây trùng lặp/rối).
-    static BUBBLE_HIDE_QUOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Ẩn riêng quote trỏ trực tiếp tới ảnh đang xem; reply lồng nhau (trả lời tin khác)
     /// vẫn hiện tag trích dẫn để biết đang trả lời ai.
     static BUBBLE_QUOTE_IMAGE_TARGET: std::cell::RefCell<(String, String)> =
@@ -1512,10 +1509,6 @@ pub fn set_bubble_pane_width_override(w: Option<f32>) {
     BUBBLE_PANE_W_OVERRIDE.with(|c| c.set(w));
 }
 
-/// Ẩn/hiện toàn bộ khối quote khi render bong bóng (dùng cho rail phản hồi liên quan).
-pub fn set_bubble_hide_quote(hide: bool) {
-    BUBBLE_HIDE_QUOTE.with(|c| c.set(hide));
-}
 
 /// Đặt id ảnh gốc đang xem: quote trỏ tới ảnh này bị ẩn, quote tới tin khác vẫn hiện.
 pub fn set_bubble_quote_image_target(msg_id: &str, cli_id: &str) {
@@ -1852,10 +1845,7 @@ pub fn render_message_row(
                     .is_some_and(|a| matches!(a.kind.as_str(), "image" | "gif" | "video"));
             let is_flashing = flash_ts > 0 && msg.ts == flash_ts;
 
-            let quote = if is_recalled
-                || is_sticker_row
-                || BUBBLE_HIDE_QUOTE.with(|c| c.get())
-            {
+            let quote = if is_recalled || is_sticker_row {
                 None
             } else {
                 quote_of(&msg).filter(|q| {

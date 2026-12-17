@@ -139,6 +139,9 @@ pub struct AppStore {
     /// Giữ picker mở sau khi gửi sticker/GIF (bật khi picker hiển thị trong lightbox
     /// để chọn/gửi tiếp nhiều lần; tự tắt khi picker đóng).
     pub sticker_keep_open: bool,
+    /// Picker đang thuộc về cửa sổ lightbox riêng (true) hay cửa sổ chat chính (false):
+    /// chỉ cửa sổ sở hữu mới vẽ picker, tránh mở từ chat chính bị chặn khi lightbox còn mở.
+    pub picker_in_lightbox: bool,
     pub pick_tab: usize,
     pub sticker_kw: String,
     pub sticker_hits: Vec<api::StickerHit>,
@@ -418,6 +421,7 @@ impl AppStore {
             toast_seq: 0,
             sticker_open: false,
             sticker_keep_open: false,
+            picker_in_lightbox: false,
             pick_tab: 0,
             sticker_kw: String::new(),
             sticker_hits: Vec::new(),
