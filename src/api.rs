@@ -1587,10 +1587,13 @@ pub fn message_from_row(v: &Value) -> Message {
             _ => None,
         }
     };
-    // Thẻ OA/ZInstant chỉ chứa đoạn chữ thuần (không banner/logo/nút/thẻ con/link):
+    // Thẻ ZInstant chỉ chứa đoạn chữ thuần (không banner/logo/nút/thẻ con/link):
     // hạ xuống tin chữ thường để hiện bong bóng chữ như Zalo Web/điện thoại (#166).
+    // Chỉ áp cho nguồn ZinstantLocal (đã qua template/data_url) — thẻ webcontent OA
+    // thường giữ nguyên rich card như trước.
     if let Some(r) = rich.as_ref() {
-        let text_only = r.title.trim().is_empty()
+        let text_only = r.source == zalo_app::rich::RichSource::ZinstantLocal
+            && r.title.trim().is_empty()
             && r.subtitle.trim().is_empty()
             && r.banner.is_empty()
             && r.logo.is_empty()
