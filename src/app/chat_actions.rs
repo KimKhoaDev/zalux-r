@@ -941,8 +941,17 @@ pub async fn load_threads_async(store: Entity<AppStore>, cx: &mut AsyncApp) {
                             if active.as_deref() == Some(t.id.as_str()) {
                                 t.unread = 0;
                                 t.last_reaction = None;
-                            } else if t.last_ts == prev.last_ts && t.last_reaction.is_none() {
-                                t.last_reaction = prev.last_reaction.clone();
+                            } else {
+                                // #149: cùng mốc tin cuối mà bản chụp mới báo unread=0 (vd. server
+                                // đã nhả unread sau ACK delivered của chính Zalux) — giữ badge cục
+                                // bộ thay vì tự đánh dấu đã đọc hộ hội thoại chưa mở. Đọc trên điện
+                                // thoại vẫn xoá được qua sự kiện `clear_unreads` (cmd 504).
+                                if t.last_ts == prev.last_ts {
+                                    t.unread = t.unread.max(prev.unread);
+                                }
+                                if t.last_ts == prev.last_ts && t.last_reaction.is_none() {
+                                    t.last_reaction = prev.last_reaction.clone();
+                                }
                             }
                             if t.last_ts > prev.last_ts {
                                 api::invalidate_thread_msg_cache(&t.id);
