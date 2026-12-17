@@ -1211,7 +1211,15 @@ impl Render for LightboxView {
             .bg(hexa(0x000000, 0.24))
             .border_b_1()
             .border_color(hexa(0xffffff, 0.08))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.dismiss_overlays_quick(cx) {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_click(|_, _, cx| cx.stop_propagation())
             .opacity(chrome_op)
             .on_hover(cx.listener(|this, hovered, _, cx| {
@@ -2321,7 +2329,15 @@ impl Render for LightboxView {
                         .border_1()
                         .border_color(hexa(0xffffff, 0.16))
                         .shadow_lg()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                if this.dismiss_overlays_quick(cx) {
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .on_click(|_, _, cx| cx.stop_propagation());
 
                     if let Some((pills_el, _)) = pills_opt {
@@ -2617,6 +2633,7 @@ impl Render for LightboxView {
         let sender_row: Option<AnyElement> = if !show_bottom || is_video {
             None
         } else {
+            let view_sender_dismiss = cx.entity().clone();
             sender_meta.as_ref().map(|(avatar, name, timelabel, caption)| {
             let mut meta = div()
                 .flex_1()
@@ -2664,7 +2681,17 @@ impl Render for LightboxView {
                 .bg(hexa(0x000000, 0.36))
                 .border_t_1()
                 .border_color(hexa(0xffffff, 0.08))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, {
+                    let v = view_sender_dismiss.clone();
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        v.update(cx, |this, cx| {
+                            if this.dismiss_overlays_quick(cx) {
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .opacity(chrome_op)
                 .child(render_avatar(&self.store, avatar, name, 34.0, false, pal, cx))
@@ -3233,7 +3260,15 @@ impl Render for LightboxView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.dismiss_overlays_quick(cx) {
+                            cx.notify();
+                        }
+                    }),
+                )
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(strip_row).into_any_element());
 
