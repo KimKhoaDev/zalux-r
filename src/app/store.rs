@@ -211,6 +211,7 @@ pub struct AppStore {
     pub msg_detail: Option<MsgDetailState>,
     /// Các hội thoại đã đóng banner nhắc tin mã hoá đầu cuối trong phiên này (#105).
     pub e2ee_banner_dismissed: HashSet<String>,
+    pub group_link_preview: Option<GroupLinkPreviewState>,
     pub flash_ts: i64,
     pub shell_settings: ShellSettings,
 
@@ -479,6 +480,7 @@ impl AppStore {
             react_detail: None,
             msg_detail: None,
             e2ee_banner_dismissed: HashSet::new(),
+            group_link_preview: None,
             flash_ts: 0,
             shell_settings: settings.clone(),
             me: api::MeProfile::default(),
@@ -1505,6 +1507,7 @@ impl AppStore {
             || self.logout_confirm
             || self.react_detail.is_some()
             || self.msg_detail.is_some()
+            || self.group_link_preview.is_some()
             || self.create_group_open
             || self.invite_group_open
             || self.group_call_pick_open
@@ -1522,6 +1525,7 @@ impl AppStore {
         self.forward_media = None;
         self.react_detail = None;
         self.msg_detail = None;
+        self.group_link_preview = None;
         self.person_card = None;
         self.group_popup_open = false;
         self.group_popup_settings = false;

@@ -3899,6 +3899,32 @@ impl AppCore {
         (guard.session_gen, guard.uid)
     }
 
+    /// Mở rộng map alias sang cả hai dạng khoá uid số ↔ globalId 32 ký tự (#146):
+    /// `alias/list/v2` có thể khoá theo dạng khác với thread id số dùng ở sidebar/contacts,
+    /// khiến các lookup đơn khoá trượt và tên gợi nhớ thua tên đối phương tự đặt.
+    /// Khoá đã tồn tại không bị ghi đè.
+    pub(crate) fn expand_alias_keys(
+        map: &std::collections::HashMap<String, String>,
+        uid_to_global: &std::collections::HashMap<String, String>,
+    ) -> std::collections::HashMap<String, String> {
+        let mut out = map.clone();
+        if uid_to_global.is_empty() {
+            return out;
+        }
+        let global_to_uid: std::collections::HashMap<&str, &str> = uid_to_global
+            .iter()
+            .map(|(u, g)| (g.as_str(), u.as_str()))
+            .collect();
+        for (key, alias) in map {
+            if let Some(g) = uid_to_global.get(key) {
+                out.entry(g.clone()).or_insert_with(|| alias.clone());
+            } else if let Some(u) = global_to_uid.get(key.as_str()) {
+                out.entry(u.to_string()).or_insert_with(|| alias.clone());
+            }
+        }
+        out
+    }
+
     pub(crate) fn replace_alias_cache(&self, map: &std::collections::HashMap<String, String>) {
         let key = self.alias_cache_key();
         if let Ok(mut g) = Self::alias_cache_slot().lock() {
@@ -4022,7 +4048,10 @@ impl AppCore {
                 break;
             }
         }
-        Ok(map)
+        // Mở rộng sang cả hai dạng khoá uid/globalId để mọi lookup đơn khoá phía sau
+        // (sidebar, contacts) đều trúng bất kể server khoá alias theo dạng nào (#146).
+        let uid_to_global = self.friend_global_ids().await;
+        Ok(Self::expand_alias_keys(&map, &uid_to_global))
     }
 
     /// Đặt/xoá tên gợi nhớ cho bạn (`GET /api/alias/update` 12201 | `GET /api/alias/remove` 12202).
@@ -4057,6 +4086,19 @@ impl AppCore {
         .map_err(|e| e.to_string())?;
         check_zalo_ec(&resp, "Đặt tên gợi nhớ")?;
         self.update_alias_cache_entry(user_id, clean);
+        // Ghi cả dạng khoá còn lại (uid ↔ globalId) như khi nạp toàn bộ map (#146).
+        let uid_to_global = self.friend_global_ids().await;
+        let alt = if looks_like_global_id(user_id.trim()) {
+            uid_to_global
+                .iter()
+                .find(|(_, g)| g.as_str() == user_id.trim())
+                .map(|(u, _)| u.clone())
+        } else {
+            uid_to_global.get(user_id.trim()).cloned()
+        };
+        if let Some(alt) = alt {
+            self.update_alias_cache_entry(&alt, clean);
+        }
         self.invalidate_friends_cache();
         Ok(resp)
     }
@@ -6659,6 +6701,64 @@ impl AppCore {
             .unwrap_or("")
             .to_string();
         Ok(link)
+    }
+
+    /// Xem trước thông tin nhóm từ link mời công khai (`GET /api/group/link/ginfo`):
+    /// tên/mô tả/avatar/số thành viên theo link `zalo.me/g/...` (#122).
+    pub async fn group_link_info(&self, link: &str) -> Result<Value, String> {
+        let link = link.trim();
+        if link.is_empty() {
+            return Err("Thiếu link nhóm".into());
+        }
+        let parts = self.session_parts()?;
+        let mut ctx: Context = parts.ctx;
+        ctx.api_type = PC_API_TYPE;
+        ctx.api_version = PC_API_VERSION;
+        let host = zalo_core::api::resolve_host(&self.service_map_value(), &["group"])
+            .unwrap_or_else(|| "https://tt-group-wpa.chat.zalo.me".to_string());
+        let raw = zalo_core::api::pc_get_with_cookies(
+            &ctx,
+            &parts.secret,
+            &host,
+            "/api/group/link/ginfo",
+            &json!({
+                "link": link,
+                "avatar_size": 120,
+                "member_avatar_size": 120,
+                "mpage": 1,
+            }),
+            Some(&parts.cookies),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        check_zalo_ec(&raw, "Xem thông tin nhóm từ link")?;
+        Ok(raw.get("data").cloned().unwrap_or(raw))
+    }
+
+    /// Tham gia nhóm qua link mời (`GET /api/group/link/join`, #122).
+    /// Trả nguyên response để tầng UI dịch `error_code`
+    /// (240 = nhóm bật phê duyệt thành viên, 178 = đã là thành viên).
+    pub async fn join_group_by_link(&self, link: &str) -> Result<Value, String> {
+        let link = link.trim();
+        if link.is_empty() {
+            return Err("Thiếu link nhóm".into());
+        }
+        let parts = self.session_parts()?;
+        let mut ctx: Context = parts.ctx;
+        ctx.api_type = PC_API_TYPE;
+        ctx.api_version = PC_API_VERSION;
+        let host = zalo_core::api::resolve_host(&self.service_map_value(), &["group"])
+            .unwrap_or_else(|| "https://tt-group-wpa.chat.zalo.me".to_string());
+        zalo_core::api::pc_get_with_cookies(
+            &ctx,
+            &parts.secret,
+            &host,
+            "/api/group/link/join",
+            &json!({ "link": link, "clientLang": "vi" }),
+            Some(&parts.cookies),
+        )
+        .await
+        .map_err(|e| e.to_string())
     }
 
     /// Cập nhật cài đặt nhóm (`GET /api/group/setting/update`, và `/api/group/link/{new|disable}`
@@ -10273,6 +10373,38 @@ fn extract_html_title_tag(html: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_alias_keys_adds_both_id_formats_without_overwriting() {
+        use std::collections::HashMap;
+        let global = "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"; // 32 ký tự, dạng globalId
+        assert!(looks_like_global_id(global));
+        let uid_to_global: HashMap<String, String> =
+            HashMap::from([("111".into(), global.into()), ("222".into(), "G".repeat(32))]);
+        // Server khoá theo globalId -> phải thêm được khoá uid số (thread id).
+        let by_global: HashMap<String, String> = HashMap::from([(global.into(), "Sếp".into())]);
+        let expanded = AppCore::expand_alias_keys(&by_global, &uid_to_global);
+        assert_eq!(expanded.get(global).map(String::as_str), Some("Sếp"));
+        assert_eq!(expanded.get("111").map(String::as_str), Some("Sếp"));
+        // Server khoá theo uid số -> thêm khoá globalId.
+        let by_uid: HashMap<String, String> = HashMap::from([("222".into(), "Bạn thân".into())]);
+        let expanded = AppCore::expand_alias_keys(&by_uid, &uid_to_global);
+        assert_eq!(expanded.get("222").map(String::as_str), Some("Bạn thân"));
+        assert_eq!(
+            expanded.get(&"G".repeat(32)).map(String::as_str),
+            Some("Bạn thân")
+        );
+        // Khoá đã có không bị ghi đè; map rỗng/không có mapping giữ nguyên.
+        let both: HashMap<String, String> =
+            HashMap::from([("111".into(), "A".into()), (global.into(), "B".into())]);
+        let expanded = AppCore::expand_alias_keys(&both, &uid_to_global);
+        assert_eq!(expanded.get("111").map(String::as_str), Some("A"));
+        assert_eq!(expanded.get(global).map(String::as_str), Some("B"));
+        assert_eq!(
+            AppCore::expand_alias_keys(&by_uid, &HashMap::new()),
+            by_uid
+        );
+    }
 
     #[test]
     fn send_payload_without_quote_matches_legacy_shape() {
