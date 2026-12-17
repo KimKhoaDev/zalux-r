@@ -159,7 +159,7 @@ impl RootShell {
             cx.new(|cx| storage_modal::StorageModalView::new(store.clone(), window, cx));
         let contact_manager =
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
-        let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
+        let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), window, cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
         let mobile_dock = cx.new(|cx| mobile_dock::MobileDockView::new(store.clone(), cx));
 
@@ -2430,17 +2430,24 @@ impl Render for RootShell {
         self.prev_group_open = group_popup_open;
 
         // --- Tầng Popover & Context Menu gốc (không bao giờ bị cắt bởi overflow) ---
-        if let Some(m) = menu::render_message_menu(&self.store, window, cx) {
-            root = root.child(m);
+        // Khi lightbox ở cửa sổ riêng, ba menu này vẽ trong cửa sổ lightbox thay vì
+        // cửa sổ chính (tránh picker/menu cũ bất ngờ hiện lại ở cửa sổ chính khi đóng lightbox).
+        let lb_in_window = self.store.read(cx).lightbox_in_window;
+        if !lb_in_window {
+            if let Some(m) = menu::render_message_menu(&self.store, window, cx) {
+                root = root.child(m);
+            }
         }
         if let Some(m) = menu::render_thread_context_menu(&self.store, window, cx) {
             root = root.child(m);
         }
-        if let Some(m) = menu::render_side_context_menu(&self.store, window, cx) {
-            root = root.child(gpui::deferred(m).with_priority(65));
-        }
-        if let Some(m) = menu::render_quick_react_bar(&self.store, window, cx) {
-            root = root.child(gpui::deferred(m).with_priority(65));
+        if !lb_in_window {
+            if let Some(m) = menu::render_side_context_menu(&self.store, window, cx) {
+                root = root.child(gpui::deferred(m).with_priority(65));
+            }
+            if let Some(m) = menu::render_quick_react_bar(&self.store, window, cx) {
+                root = root.child(gpui::deferred(m).with_priority(65));
+            }
         }
 
         // --- Card hồ sơ người / nhóm (deferred 45: nổi trên Quản lý bạn bè/nhóm ở 35, dưới Lightbox ở 55) ---

@@ -180,7 +180,11 @@ fn sync_lightbox_window(
                 max,
             ),
             None => (
-                Bounds::centered(None, ui::zoom::unscaled_window_size(1100.0, 760.0), cx),
+                Bounds::centered(
+                    None,
+                    ui::zoom::window_size(1280.0, 800.0, cx.primary_display().as_deref()),
+                    cx,
+                ),
                 false,
             ),
         };
@@ -193,7 +197,11 @@ fn sync_lightbox_window(
                 && oy >= f32::from(b.origin.y) && oy < f32::from(b.origin.y + b.size.height)
         });
         if !on_any_display {
-            bounds = Bounds::centered(None, ui::zoom::unscaled_window_size(1100.0, 760.0), cx);
+            bounds = Bounds::centered(
+                None,
+                ui::zoom::window_size(1280.0, 800.0, cx.primary_display().as_deref()),
+                cx,
+            );
         }
         let window_bounds = if maximized {
             WindowBounds::Maximized(bounds)
@@ -229,7 +237,8 @@ fn sync_lightbox_window(
                 });
                 true
             });
-            let view = cx.new(|cx| ui::lightbox::LightboxView::new(store_entity.clone(), cx));
+            let view =
+                cx.new(|cx| ui::lightbox::LightboxView::new(store_entity.clone(), window, cx));
             cx.new(|cx| Root::new(view, window, cx))
         });
         let slot_spawn = slot.clone();
@@ -276,6 +285,11 @@ fn save_lightbox_bounds(window: &mut gpui::Window) {
             f32::from(b.size.height),
         ),
     };
+    // Bỏ qua khung bất thường (cửa sổ chưa configure xong lúc đóng nhanh) để không
+    // ghi đè kích thước tốt bằng khung tí hon; lần lưu liên tục khi resize đã lo phần chính.
+    if w < 640.0 || h < 420.0 {
+        return;
+    }
     api::save_lightbox_window_bounds(x, y, w, h, maximized);
 }
 

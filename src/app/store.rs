@@ -192,6 +192,8 @@ pub struct AppStore {
     pub lightbox: Option<LightboxState>,
     /// Lightbox đang hiện ở cửa sổ GPUI riêng (không render overlay ở cửa sổ chính).
     pub lightbox_in_window: bool,
+    /// Yêu cầu xoay ảnh 90° từ menu chuột phải của lightbox (view tự tiêu thụ & xoá).
+    pub lightbox_rotate_request: bool,
     pub media_rot: HashMap<String, u32>,
     pub scroll_seq: u64,
 
@@ -462,6 +464,7 @@ impl AppStore {
             emoji_entries: Vec::new(),
             lightbox: None,
             lightbox_in_window: false,
+            lightbox_rotate_request: false,
             media_rot: HashMap::new(),
             scroll_seq: 0,
             msg_menu: None,

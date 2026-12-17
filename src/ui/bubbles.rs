@@ -1439,6 +1439,11 @@ fn extract_card_bg_color(bg: &str) -> Option<Hsla> {
 /// Ước lượng chiều rộng thực tế của khung chat hiện tại (trừ Rail 64px, Sidebar/Info khi không overlay)
 /// để mọi bong bóng tin nhắn, ảnh, album, quote luôn co gọn thông minh như Zalo mobile khi kéo hẹp cửa sổ.
 fn chat_pane_width(store: &Entity<AppStore>, window: &Window, cx: &App) -> f32 {
+    // Rail "Phản hồi liên quan" trong cửa sổ lightbox đặt override bằng bề rộng
+    // nội dung rail để bong bóng thật thu gọn vừa khung như trên mobile.
+    if let Some(w) = BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()) {
+        return w;
+    }
     let vp_w = logical(window.viewport_size().width);
     let s = store.read(cx);
     let vw = if vp_w > 100.0 {
@@ -1478,11 +1483,19 @@ fn responsive_bubble_max_w(chat_w: f32, mine: bool) -> f32 {
 }
 
 thread_local! {
+    /// Override bề rộng khung chat tạm thời khi render bong bóng ngoài luồng chat
+    /// chính (rail liên quan trong cửa sổ lightbox) — đặt trước, xoá ngay sau khi dựng.
+    static BUBBLE_PANE_W_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     /// Mép trên (tọa độ Y cửa sổ) của khung Composer để không vẽ đè nút thả cảm xúc `rx-defer`
     /// lên trên chatbox khi bong bóng tin nhắn bị cuộn chìm một phần phía sau chatbox.
     static CHAT_COMPOSER_TOP_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
     /// Ghi nhớ nhanh xem bong bóng đang hover có bị đáy che bởi Composer hay không.
     static HOVER_RX_CLIPPED: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Đặt bề rộng khung bong bóng tạm thời (xem [`BUBBLE_PANE_W_OVERRIDE`]); phải xoá bằng `None` ngay sau khi dựng xong.
+pub fn set_bubble_pane_width_override(w: Option<f32>) {
+    BUBBLE_PANE_W_OVERRIDE.with(|c| c.set(w));
 }
 
 pub fn set_chat_composer_top_y(y: f32) {
@@ -1653,7 +1666,9 @@ pub fn render_message_row(
             let inner_text_max_w = (bubble_max_w - 28.0).max(140.0);
             let is_row_hovered = {
                 let s = store.read(cx);
-                s.lightbox.is_none()
+                // Trong cửa sổ lightbox riêng, bong bóng ở rail liên quan vẫn được hover
+                // như chat chính (overlay cancel hover chỉ áp cho lightbox trong khung chính).
+                (s.lightbox.is_none() || s.lightbox_in_window)
                     && !s.settings_open
                     && !s.sticker_open
                     && s.hovered_msg_idx == Some(*idx)

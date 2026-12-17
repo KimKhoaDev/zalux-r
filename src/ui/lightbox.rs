@@ -1,9 +1,9 @@
 //! Lightbox toàn màn hình thuần GPUI để xem ảnh và phát video trực tiếp.
 //!
 //! Tính năng:
-//! - Thanh công cụ trên: bộ đếm `index+1 / total`, Thu nhỏ / Đặt lại 100% / Phóng to (`0.5x..3.0x`),
-//!   Xoay 90° có lưu đĩa (`chat_actions::media_rot_store`), Lưu vào Cloud (`save_url_to_cloud_now`),
-//!   Tải về máy (`open_or_download_file`), Mở ngoài (`open_external`), Đóng (`×`).
+//! - Thanh công cụ trên (gọn): bộ đếm `index+1 / total`, Thu nhỏ / Đặt lại 100% / Phóng to
+//!   (`0.5x..3.0x`), Đóng (`×`). Các thao tác còn lại (xoay, sao chép, lưu Cloud, tải xuống,
+//!   mở ngoài, chuyển tiếp, trả lời) nằm ở menu chuột phải trên ảnh và dock cảm xúc dưới sân khấu.
 //! - Sân khấu chính:
 //!   - Ảnh tải bất đồng bộ qua `media_cache::request_image` với xoay 0/90/180/270° và thu phóng,
 //!     hỗ trợ kéo pan khi đang phóng to, cuộn chuột để zoom, bấm nền đen để đóng.
@@ -27,7 +27,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 
-use crate::ui::common::{day_of, fmt_day_sep, fmt_time, render_async_img, render_avatar};
+use crate::ui::common::{day_of, fmt_time, render_async_img, render_avatar};
 
 use crate::api;
 use crate::app::{
@@ -129,6 +129,13 @@ pub struct LightboxView {
     /// Ô nhập trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat).
     reply_input: Option<Entity<InputState>>,
     reply_open: bool,
+    /// Tin đích đang trích dẫn trong thanh trả lời (mặc định: tin ảnh hiện tại).
+    reply_target: Option<api::Message>,
+    /// Khóa tin đích đã tiêu thụ từ `store.reply_to` (tránh mở lại thanh sau khi gửi/đóng).
+    reply_seen_key: String,
+    /// Chuỗi debounce lưu hình học cửa sổ lightbox (mẫu như cửa sổ chính ở `ui/mod.rs`).
+    geom_seq: u64,
+    pending_geom: Option<(f32, f32, f32, f32, bool)>,
     /// Các tin đã quote/trả lời ảnh hiện tại (tải từ DB khi chuyển slide).
     related: Vec<api::Message>,
     related_for: String,
@@ -143,7 +150,7 @@ impl Focusable for LightboxView {
 }
 
 impl LightboxView {
-    pub fn new(store: Entity<AppStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let sub = cx.observe(&store, |this, store, cx| {
             let open = store.read(cx).lightbox.is_some();
@@ -159,6 +166,8 @@ impl LightboxView {
                 this.last_slide_key.clear();
                 this.cached_matched_msg_idx = None;
                 this.reply_open = false;
+                this.reply_target = None;
+                this.reply_seen_key.clear();
                 this.related.clear();
                 this.related_for.clear();
                 this.related_loading = false;
@@ -171,6 +180,52 @@ impl LightboxView {
                 }
             }
             cx.notify();
+        });
+        // Lưu hình học cửa sổ liên tục (debounce 400ms) như cửa sổ chính: chỉ lần đóng
+        // cuối là chưa đủ vì `window_bounds()` lúc đóng trên Wayland có thể chưa kịp
+        // phản ánh lần resize/move cuối — và tuyệt đối bỏ qua khung < mức tối thiểu
+        // để không ghi đè kích thước tốt bằng khung 1×1 lúc cửa sổ chưa configure xong.
+        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            if !this.store.read(cx).lightbox_in_window {
+                return;
+            }
+            let b = window.window_bounds().get_bounds();
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            if w < 640.0 || h < 420.0 {
+                return;
+            }
+            let geom = (
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                w,
+                h,
+                window.is_maximized(),
+            );
+            this.pending_geom = Some(geom);
+            this.geom_seq = this.geom_seq.wrapping_add(1);
+            let seq = this.geom_seq;
+            cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let to_save = weak
+                    .update(cx, |this, _cx| {
+                        if this.geom_seq == seq {
+                            this.pending_geom.take()
+                        } else {
+                            None
+                        }
+                    })
+                    .ok()
+                    .flatten();
+                if let Some((x, y, w, h, mx)) = to_save {
+                    let _ = crate::app::spawn_bg(async move {
+                        crate::api::save_lightbox_window_bounds(x, y, w, h, mx);
+                    })
+                    .await;
+                }
+            })
+            .detach();
         });
         Self {
             store,
@@ -191,10 +246,14 @@ impl LightboxView {
             cached_matched_msg_idx: None,
             reply_input: None,
             reply_open: false,
+            reply_target: None,
+            reply_seen_key: String::new(),
+            geom_seq: 0,
+            pending_geom: None,
             related: Vec::new(),
             related_for: String::new(),
             related_loading: false,
-            _subs: vec![sub],
+            _subs: vec![sub, bounds_sub],
         }
     }
 
@@ -383,9 +442,17 @@ impl LightboxView {
                     || (!item.cli_id.is_empty() && msg.cli_id == item.cli_id)
             }).cloned()
         };
-        let Some(msg) = matched else {
+        // Đích trích dẫn: tin người dùng chọn ở rail/dock (`reply_target`), mặc định là tin ảnh.
+        let msg = self.reply_target.clone().or(matched);
+        let Some(msg) = msg else {
             return;
         };
+        // Lightbox có thể mở từ panel của hội thoại khác hội thoại đang active ở khung
+        // chính — chuyển active trước để tin trả lời đi đúng hội thoại của tin đích.
+        let active_tid = self.store.read(cx).active.clone().unwrap_or_default();
+        if !item.thread_id.is_empty() && active_tid != item.thread_id {
+            chat_actions::select_thread(self.store.clone(), item.thread_id.clone(), cx);
+        }
         self.store.update(cx, |s, cx| {
             s.reply_to = Some(msg);
             s.draft = text;
@@ -394,6 +461,8 @@ impl LightboxView {
         chat_actions::send_text_now(self.store.clone(), cx);
         input.update(cx, |i, cx| i.set_value("", window, cx));
         self.reply_open = false;
+        self.reply_target = None;
+        self.reply_seen_key.clear();
         cx.notify();
     }
 
@@ -754,6 +823,39 @@ impl Render for LightboxView {
             }
         }
 
+        // Tiêu thụ trạng thái trả lời dùng chung (`store.reply_to`): dock cảm xúc, rail
+        // liên quan và menu chuột phải đều đặt đích vào đây — có đích mới thì mở thanh
+        // trả lời ngay trong lightbox; đích bị xoá (gửi xong/đóng chip ở khung chính) thì đóng.
+        {
+            let rt = self.store.read(cx).reply_to.clone();
+            match rt {
+                Some(m) => {
+                    let key = format!("{}:{}:{}", m.id, m.cli_id, m.ts);
+                    if key != self.reply_seen_key {
+                        self.reply_seen_key = key;
+                        self.reply_target = Some(m);
+                        self.reply_open = true;
+                        self.ensure_reply_input(window, cx);
+                    }
+                }
+                None => {
+                    self.reply_seen_key.clear();
+                    if self.reply_open && self.reply_target.is_some() {
+                        self.reply_open = false;
+                        self.reply_target = None;
+                    }
+                }
+            }
+        }
+        // Yêu cầu xoay 90° từ menu chuột phải (nút trên thanh công cụ đã gỡ).
+        if self.store.read(cx).lightbox_rotate_request {
+            self.store.update(cx, |s, cx| {
+                s.lightbox_rotate_request = false;
+                cx.notify();
+            });
+            self.rotate_current(cx);
+        }
+
         let multi = total > 1;
         let url = item.url.clone();
         let thumb = item.thumb.clone();
@@ -848,113 +950,10 @@ impl Render for LightboxView {
                     view_zi.update(cx, |this, cx| this.zoom_by(BUTTON_FACTOR, cx));
                 },
             ));
-
-            let view_rot = cx.entity().clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-rotate",
-                t(lang, "Xoay 90° (R)", "Rotate 90° (R)"),
-                IconKind::RotateCw,
-                None,
-                move |_, cx| {
-                    view_rot.update(cx, |this, cx| this.rotate_current(cx));
-                },
-            ));
-
-            let st_copy = self.store.clone();
-            let url_copy = url.clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-copy-img",
-                t(lang, "Sao chép hình ảnh (Ctrl+C)", "Copy image (Ctrl+C)"),
-                IconKind::Copy,
-                None,
-                move |_, cx| {
-                    chat_actions::copy_image_url_now(st_copy.clone(), url_copy.clone(), rot, cx);
-                },
-            ));
         }
 
-        // Lưu vào Cloud (ưu tiên chuyển tiếp tin gốc giống chuột phải ở chat để giữ preview ảnh/video)
-        let st_cloud = self.store.clone();
-        let url_cloud = url.clone();
-        let tid_cloud = item.thread_id.clone();
-        let mid_cloud = item.msg_id.clone();
-        let cid_cloud = item.cli_id.clone();
-        let kind_hint = if is_video { "video" } else { "image" };
-        tools = tools.child(lb_tool_btn(
-            "lb-save-cloud",
-            t(lang, "Lưu vào My Documents", "Save to My Documents"),
-            IconKind::Cloud,
-            None,
-            move |_, cx| {
-                let name = m::file_name_hint(kind_hint, "", &url_cloud);
-                chat_actions::save_media_item_to_cloud_now(
-                    st_cloud.clone(),
-                    tid_cloud.clone(),
-                    mid_cloud.clone(),
-                    cid_cloud.clone(),
-                    url_cloud.clone(),
-                    name,
-                    cx,
-                );
-            },
-        ));
-
-        // Tải về máy
-        let st_dl = self.store.clone();
-        let url_dl = url.clone();
-        tools = tools.child(lb_tool_btn(
-            "lb-download",
-            t(lang, "Tải về máy", "Download"),
-            IconKind::Download,
-            None,
-            move |_, cx| {
-                let name = m::file_name_hint(kind_hint, "", &url_dl);
-                if is_video {
-                    chat_actions::open_or_download_file(st_dl.clone(), url_dl.clone(), name, String::new(), false, cx);
-                } else {
-                    chat_actions::download_file_save_as(st_dl.clone(), url_dl.clone(), name, cx);
-                }
-            },
-        ));
-
-        // Mở ngoài (chỉ hiển thị cho URL http/https; ảnh data:image/... offline không có link ngoài)
-        if !url.trim_start().starts_with("data:") {
-            let url_ext = url.clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-open-ext",
-                t(lang, "Mở bằng ứng dụng ngoài", "Open externally"),
-                IconKind::ExternalLink,
-                None,
-                move |_, _| {
-                    crate::app::open_external(&url_ext);
-                },
-            ));
-        }
-
-        // Trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat)
-        {
-            let view_reply = cx.entity().clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-reply-toggle",
-                t(lang, "Trả lời tin này", "Reply to this message"),
-                IconKind::Reply,
-                None,
-                move |window, cx| {
-                    view_reply.update(cx, |this, cx| {
-                        this.reply_open = !this.reply_open;
-                        if this.reply_open {
-                            this.ensure_reply_input(window, cx);
-                            if let Some(inp) = this.reply_input.clone() {
-                                let fh = inp.read(cx).focus_handle(cx);
-                                window.focus(&fh, cx);
-                            }
-                        }
-                        cx.notify();
-                    });
-                },
-            ));
-        }
-
+        // Các thao tác còn lại (xoay/sao chép/lưu cloud/tải xuống/mở ngoài/trả lời)
+        // nằm ở menu chuột phải trên ảnh và dock cảm xúc, không chiếm thanh công cụ trên.
         // Đóng
         let view_close = cx.entity().clone();
         tools = tools.child(lb_tool_btn(
@@ -1928,14 +1927,14 @@ impl Render for LightboxView {
             resolved_idx.and_then(|i| s.messages.get(i).map(|msg| (i, msg.clone())))
         };
 
-        // Nạp các tin đã quote/trả lời ảnh này từ DB (một lần cho mỗi slide).
-        if let Some((_, matched)) = matched_msg.as_ref() {
-            self.fetch_related(
-                item.thread_id.clone(),
-                matched.id.clone(),
-                matched.cli_id.clone(),
-                cx,
-            );
+        // Nạp các tin đã quote/trả lời ảnh này từ DB (một lần cho mỗi slide) — kể cả khi
+        // tin ảnh gốc chưa nằm trong cửa sổ đã nạp của khung chat (lấy id từ item).
+        if !item.thread_id.is_empty() && (!item.msg_id.is_empty() || !item.cli_id.is_empty()) {
+            let (mid, cid) = match matched_msg.as_ref() {
+                Some((_, m)) => (m.id.clone(), m.cli_id.clone()),
+                None => (item.msg_id.clone(), item.cli_id.clone()),
+            };
+            self.fetch_related(item.thread_id.clone(), mid, cid, cx);
         }
         // Dữ liệu hàng người gửi + chú thích: (avatar, tên, giờ, caption thật).
         let sender_meta: Option<(String, String, String, String)> =
@@ -1980,15 +1979,17 @@ impl Render for LightboxView {
             });
 
         if !vid_fs {
-            if let Some((msg_idx, msg)) = matched_msg {
+            if let Some((msg_idx, msg)) = matched_msg.clone() {
                 let lb_pal = palette("dark");
                 let can_react = crate::reaction::can_send_reaction(&msg);
                 let pills_opt =
                     rx_ui::render_reaction_pills(&self.store, msg_idx, &msg, true, lb_pal, cx);
                 let bursts_opt = rx_ui::render_heart_bursts(&self.store, &msg, lb_pal, cx);
 
-                if pills_opt.is_some() || can_react {
+                {
+                    // Dock luôn hiện khi xác định được tin gốc: cụm cảm xúc (nếu thả được) + icon trả lời.
                     let st_pick = self.store.clone();
+                    let st_pick_r = self.store.clone();
                     let mut rx_dock = div()
                         .id("lb-react-dock")
                         .relative()
@@ -2041,7 +2042,61 @@ impl Render for LightboxView {
                                         cx.notify();
                                     });
                                 })
+                                // Chuột phải icon cảm xúc cũng mở picker đầy đủ như trong chat.
+                                .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                                    cx.stop_propagation();
+                                    let x = logical(ev.position.x) as f64;
+                                    let y = logical(ev.position.y) as f64;
+                                    st_pick_r.update(cx, |s, cx| {
+                                        s.close_popovers();
+                                        s.react_at = (x, y);
+                                        s.react_for = Some(msg_idx);
+                                        s.react_more_open = false;
+                                        cx.notify();
+                                    });
+                                })
                                 .child(icon(IconKind::Smile, 14.5, hex(0xe2e8f0))),
+                        );
+                    }
+                    // Icon trả lời ngay sau cụm icon cảm xúc (như nút Reply trên thanh hover của bong bóng chat).
+                    {
+                        let st_reply_dock = self.store.clone();
+                        let reply_msg = msg.clone();
+                        let reply_key = format!("{}:{}:{}", msg.id, msg.cli_id, msg.ts);
+                        rx_dock = rx_dock.child(
+                            div()
+                                .id("lb-reply-icon")
+                                .size(px(26.0))
+                                .rounded_full()
+                                .bg(hexa(0xffffff, 0.10))
+                                .border_1()
+                                .border_color(hexa(0xffffff, 0.16))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(t(lang, "Trả lời", "Reply")).build(window, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let m = reply_msg.clone();
+                                    let key = reply_key.clone();
+                                    st_reply_dock.update(cx, |s, cx| {
+                                        let cur_key = s.reply_to.as_ref().map(|x| {
+                                            format!("{}:{}:{}", x.id, x.cli_id, x.ts)
+                                        });
+                                        if cur_key.as_deref() == Some(key.as_str()) {
+                                            s.reply_to = None;
+                                        } else {
+                                            s.reply_to = Some(m);
+                                        }
+                                        cx.notify();
+                                    });
+                                })
+                                .child(icon(IconKind::Reply, 14.5, hex(0xe2e8f0))),
                         );
                     }
                     if let Some(bursts) = bursts_opt {
@@ -2126,103 +2181,187 @@ impl Render for LightboxView {
                 .flex_col()
                 .gap(px(2.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            // Bong bóng thật đúng như khung chat chính (`render_message_row`) cho các tin
+            // đã nằm trong cửa sổ đã nạp; tin chưa nạp (hiếm) giữ hàng gọn kèm nút trả lời.
+            let is_group = {
+                let s = self.store.read(cx);
+                s.threads
+                    .iter()
+                    .find(|t| t.id == item.thread_id)
+                    .map(|t| t.group)
+                    .unwrap_or(false)
+            };
+            crate::ui::bubbles::set_bubble_pane_width_override(Some(270.0));
             let mut last_day = (0, 0, 0);
-            for m in &self.related {
+            let mut last_ts = i64::MIN;
+            let related_snapshot: Vec<api::Message> = self.related.clone();
+            for (pos, m) in related_snapshot.iter().enumerate() {
                 if day_of(m.ts) != last_day {
                     last_day = day_of(m.ts);
-                    inner = inner.child(
-                        div()
+                    inner = inner.child(crate::ui::bubbles::render_message_row(
+                        &self.store,
+                        &crate::ui::rows::Row::Day { ts: m.ts },
+                        is_group,
+                        pal,
+                        window,
+                        cx,
+                    ));
+                } else if m.ts - last_ts >= 30 * 60 * 1000 {
+                    inner = inner.child(crate::ui::bubbles::render_message_row(
+                        &self.store,
+                        &crate::ui::rows::Row::Time { ts: m.ts },
+                        is_group,
+                        pal,
+                        window,
+                        cx,
+                    ));
+                }
+                last_ts = m.ts;
+                let gidx = {
+                    let s = self.store.read(cx);
+                    s.messages.iter().position(|x| {
+                        (!m.id.is_empty() && x.id == m.id)
+                            || (!m.cli_id.is_empty() && x.cli_id == m.cli_id)
+                    })
+                };
+                match gidx {
+                    Some(gi) => {
+                        let same_side = |a: &api::Message, b: &api::Message| {
+                            a.sender_uid == b.sender_uid
+                                && a.mine == b.mine
+                                && day_of(a.ts) == day_of(b.ts)
+                                && (b.ts - a.ts).abs() < 5 * 60 * 1000
+                        };
+                        let first = pos == 0
+                            || !same_side(&related_snapshot[pos - 1], m);
+                        let last = pos + 1 >= related_snapshot.len()
+                            || !same_side(m, &related_snapshot[pos + 1]);
+                        inner = inner.child(crate::ui::bubbles::render_message_row(
+                            &self.store,
+                            &crate::ui::rows::Row::Msg {
+                                idx: gi,
+                                run: vec![gi],
+                                mine: m.mine,
+                                system: false,
+                                show_avatar: !m.mine && first,
+                                show_sender: !m.mine && is_group && first,
+                                first_of_group: first,
+                                last_of_group: last,
+                            },
+                            is_group,
+                            pal,
+                            window,
+                            cx,
+                        ));
+                    }
+                    None => {
+                        let row_sender = if m.mine {
+                            self.store.read(cx).me.name.clone()
+                        } else {
+                            m.sender.clone()
+                        };
+                        let row_text = api::preview_text(m);
+                        let row_ts = m.ts;
+                        let row_tid = item.thread_id.clone();
+                        let st_jump = self.store.clone();
+                        let st_row_reply = self.store.clone();
+                        let reply_msg = m.clone();
+                        let mut row = div()
+                            .id(SharedString::from(format!("lb-rel-{}-{}", m.ts, m.cli_id)))
                             .w_full()
+                            .px(px(8.0))
                             .py(px(6.0))
+                            .rounded(px(9.0))
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(hexa(0xffffff, 0.08)))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_jump.update(cx, |s, cx| {
+                                    s.flash_ts = row_ts;
+                                    s.lightbox = None;
+                                    cx.emit(AppEvent::FocusMainWindow);
+                                    cx.notify();
+                                });
+                                chat_actions::select_thread(st_jump.clone(), row_tid.clone(), cx);
+                            });
+                        if let Some(att) = m.attachment.as_ref() {
+                            let tsrc = if !att.thumb.trim().is_empty() {
+                                att.thumb.clone()
+                            } else {
+                                att.href.clone()
+                            };
+                            if !tsrc.trim().is_empty() {
+                                row = row.child(render_async_img(&self.store, &tsrc, 120, 0, 44.0, 44.0, 6.0, pal, cx));
+                            }
+                        }
+                        row = row
                             .child(
                                 div()
-                                    .px(px(10.0))
-                                    .py(px(2.5))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(hex(0xeef3fb))
+                                                    .truncate()
+                                                    .child(row_sender),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .text_color(hexa(0xffffff, 0.55))
+                                                    .child(fmt_time(row_ts)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .line_height(px(17.0))
+                                            .text_color(hex(0xdbe4f5))
+                                            .child(row_text),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("lb-rel-reply-{}-{}", m.ts, m.cli_id)))
+                                    .size(px(28.0))
                                     .rounded_full()
-                                    .bg(hexa(0xffffff, 0.10))
-                                    .text_size(px(11.0))
-                                    .text_color(hex(0xbcc7d9))
-                                    .child(fmt_day_sep(m.ts, lang)),
-                            ),
-                    );
-                }
-                let row_sender = if m.mine { self.store.read(cx).me.name.clone() } else { m.sender.clone() };
-                let row_text = api::preview_text(m);
-                let row_ts = m.ts;
-                let row_tid = item.thread_id.clone();
-                let st_jump = self.store.clone();
-                let mut row = div()
-                    .id(SharedString::from(format!("lb-rel-{}-{}", m.ts, m.cli_id)))
-                    .w_full()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(9.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(hexa(0xffffff, 0.08)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        st_jump.update(cx, |s, cx| {
-                            s.flash_ts = row_ts;
-                            s.lightbox = None;
-                            cx.emit(AppEvent::FocusMainWindow);
-                            cx.notify();
-                        });
-                        chat_actions::select_thread(st_jump.clone(), row_tid.clone(), cx);
-                    });
-                if let Some(att) = m.attachment.as_ref() {
-                    let tsrc = if !att.thumb.trim().is_empty() {
-                        att.thumb.clone()
-                    } else {
-                        att.href.clone()
-                    };
-                    if !tsrc.trim().is_empty() {
-                        row = row.child(render_async_img(&self.store, &tsrc, 120, 0, 44.0, 44.0, 6.0, pal, cx));
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(hexa(0xffffff, 0.16)))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(t(lang, "Trả lời", "Reply")).build(window, cx)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        st_row_reply.update(cx, |s, cx| {
+                                            s.reply_to = Some(reply_msg.clone());
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(icon(IconKind::Reply, 14.0, hex(0xe2e8f0))),
+                            );
+                        inner = inner.child(row);
                     }
                 }
-                row = row.child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hex(0xeef3fb))
-                                        .truncate()
-                                        .child(row_sender),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(hexa(0xffffff, 0.55))
-                                        .child(fmt_time(row_ts)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .line_height(px(17.0))
-                                .text_color(hex(0xdbe4f5))
-                                .child(row_text),
-                        ),
-                );
-                inner = inner.child(row);
             }
+            crate::ui::bubbles::set_bubble_pane_width_override(None);
             if self.related_loading && self.related.is_empty() {
                 inner = inner.child(
                     div()
@@ -2274,25 +2413,47 @@ impl Render for LightboxView {
             });
             let view_send = cx.entity().clone();
             let view_close_bar = cx.entity().clone();
-            let chip_sender = sender_meta
+            let st_close_reply = self.store.clone();
+            // Chip trích dẫn theo tin đích đang chọn (mặc định: tin ảnh hiện tại).
+            let chip_msg = self
+                .reply_target
+                .clone()
+                .or_else(|| matched_msg.as_ref().map(|(_, m)| m.clone()));
+            let chip_sender = chip_msg
                 .as_ref()
-                .map(|(_, name, _, _)| name.clone())
-                .unwrap_or_default();
-            let chip_text = sender_meta
-                .as_ref()
-                .map(|(_, _, _, caption)| {
-                    if caption.trim().is_empty() {
-                        t(lang, "[Ảnh]", "[Photo]").to_string()
+                .map(|m| {
+                    if m.mine {
+                        self.store.read(cx).me.name.clone()
+                    } else if !m.sender.trim().is_empty() {
+                        m.sender.clone()
                     } else {
-                        caption.clone()
+                        m.sender_uid.clone()
                     }
                 })
                 .unwrap_or_default();
-            let chip_thumb_src = if !item.thumb.trim().is_empty() {
-                item.thumb.clone()
-            } else {
-                item.url.clone()
-            };
+            let chip_text = chip_msg
+                .as_ref()
+                .map(api::preview_text)
+                .unwrap_or_default();
+            let chip_thumb_src = chip_msg
+                .as_ref()
+                .and_then(|m| {
+                    m.attachment.as_ref().map(|a| {
+                        if !a.thumb.trim().is_empty() {
+                            a.thumb.clone()
+                        } else {
+                            a.href.clone()
+                        }
+                    })
+                })
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if !item.thumb.trim().is_empty() {
+                        item.thumb.clone()
+                    } else {
+                        item.url.clone()
+                    }
+                });
             let mut chip = div()
                 .flex()
                 .items_center()
@@ -2334,8 +2495,14 @@ impl Render for LightboxView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            view_close_bar.update(cx, |this, cx| {
+                            // Đóng thanh trả lời + xoá đích dùng chung để khung chat chính cũng bỏ quote.
+                            view_close_bar.update(cx, |this, _cx| {
                                 this.reply_open = false;
+                                this.reply_target = None;
+                                this.reply_seen_key.clear();
+                            });
+                            st_close_reply.update(cx, |s, cx| {
+                                s.reply_to = None;
                                 cx.notify();
                             });
                         })
@@ -2634,6 +2801,18 @@ impl Render for LightboxView {
                 .child(strip_row);
 
             root = root.child(strip_wrap);
+        }
+
+        // --- Tầng overlay như cửa sổ chính: menu tin nhắn (rail), menu chuột phải ảnh,
+        // picker cảm xúc đầy đủ — trước đây chỉ cửa sổ chính vẽ nên ở cửa sổ riêng bị mất.
+        if let Some(m) = crate::ui::menu::render_message_menu(&self.store, window, cx) {
+            root = root.child(m);
+        }
+        if let Some(m) = crate::ui::menu::render_side_context_menu(&self.store, window, cx) {
+            root = root.child(gpui::deferred(m).with_priority(65));
+        }
+        if let Some(m) = crate::ui::menu::render_quick_react_bar(&self.store, window, cx) {
+            root = root.child(gpui::deferred(m).with_priority(65));
         }
 
         root.into_any_element()
