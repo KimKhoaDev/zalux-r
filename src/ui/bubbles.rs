@@ -1474,7 +1474,8 @@ fn responsive_bubble_max_w(chat_w: f32, mine: bool) -> f32 {
     // Rail liên quan trong lightbox: chat_w là bề rộng nội dung rail; chừa đủ
     // chỗ cho padding hàng + avatar người gửi để bong bóng không tràn mép phải.
     if BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some() {
-        let reserve = if mine { 44.0 } else { 82.0 };
+        // Chừa padding hàng + avatar + slot nút Reply gọn (26px) bên cạnh bubble.
+        let reserve = if mine { 52.0 } else { 90.0 };
         return (chat_w - reserve).clamp(120.0, 540.0);
     }
     if chat_w < 560.0 {
@@ -2192,14 +2193,56 @@ pub fn render_message_row(
                         })
                 })
             };
-            let hover_toolbar_w = if album_count > 1 {
+            let rail_compact = BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some();
+            let hover_toolbar_w = if rail_compact {
+                26.0
+            } else if album_count > 1 {
                 if is_narrow_chat { 122.0 } else { 138.0 }
             } else if is_narrow_chat {
                 99.0
             } else {
                 112.0
             };
-            let hover_toolbar = if can_show_toolbar && is_row_hovered {
+            let hover_toolbar = if rail_compact {
+                if can_show_toolbar && is_row_hovered {
+                    let st_r = store.clone();
+                    let reply_m = msg.clone();
+                    Some(
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "rail-quick-reply-{idx}"
+                            ))))
+                            .size(px(26.0))
+                            .rounded_full()
+                            .bg(hexa(0xffffff, 0.10))
+                            .border_1()
+                            .border_color(hexa(0xffffff, 0.16))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(hexa(0xffffff, 0.22)))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(t(lang, "Trả lời", "Reply")).build(window, cx)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                st_r.update(cx, |s, cx| {
+                                    s.reply_to = Some(reply_m.clone());
+                                    cx.notify();
+                                });
+                            })
+                            .child(icon(IconKind::Reply, 13.0, pal.text2))
+                            .into_any_element(),
+                    )
+                } else {
+                    None
+                }
+            } else if can_show_toolbar && is_row_hovered {
                 Some(render_hover_toolbar(
                     store,
                     msg_idx,

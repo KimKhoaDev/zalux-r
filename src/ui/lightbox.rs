@@ -1008,7 +1008,8 @@ impl Render for LightboxView {
         let show_top = !vid_fs;
         let show_left = !zoomed || (edges & 2) != 0;
         let show_right = !zoomed || (edges & 4) != 0;
-        let show_bottom = !zoomed || (edges & 8) != 0;
+        // Đang zoom mà ghim panel phản hồi thì vẫn giữ overlay để thao tác; bỏ ghim mới ẩn.
+        let show_bottom = !zoomed || (edges & 8) != 0 || self.rail_pinned;
         let chrome_op = 1.0_f32;
 
         // --- Thanh công cụ trên ---
@@ -2542,19 +2543,19 @@ impl Render for LightboxView {
         // Panel "Phản hồi liên quan": bung lên từ chip cạnh nút Bình luận, nằm bên phải
         // với bề rộng tối đa 360px (không trải hết hình), overlay trong suốt không làm
         // co ảnh; ẩn khi zoom trừ lúc hover mép dưới.
-        let rail: Option<AnyElement> = if vid_fs
-            || !show_bottom
-            || !self.rail_expanded
-            || (self.related.is_empty() && !self.related_loading)
-        {
+        let rail_active = !vid_fs
+            && show_bottom
+            && self.rail_expanded
+            && (!self.related.is_empty() || self.related_loading);
+        let rail: Option<AnyElement> = if !rail_active {
             None
         } else {
             let rail_w = 360.0_f32;
-            // Chừa cố định khoảng cho composer trả lời để mở/đóng composer không
-            // đẩy danh sách phản hồi lên/xuống.
-            let rail_bottom = bottom_stack_h + 62.0 + 190.0;
+            // Bám sát ngay trên dock/chip (6px), không chừa khoảng trống để panel
+            // không bị tách rời lên cao; cao tối đa vừa vùng phía trên.
+            let rail_bottom = bottom_stack_h + 62.0;
             let rail_h_full = (vh - top_bar_h - rail_bottom - 12.0)
-                .clamp(160.0, 460.0);
+                .clamp(160.0, 620.0);
             let hdr = div()
                 .id("lb-related-hdr")
                 .w_full()
@@ -2600,6 +2601,8 @@ impl Render for LightboxView {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
+                .occlude()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -2725,51 +2728,7 @@ impl Render for LightboxView {
                                 window,
                                 cx,
                             );
-                            // Nút trả lời nhanh luôn thấy cho từng tin trong panel phản hồi
-                            // (đặt sát mép đối diện bong bóng để không che nội dung).
-                            let st_quick_lb = self.store.clone();
-                            let quick_msg = m.clone();
-                            let quick_btn = div()
-                                .id(SharedString::from(format!(
-                                    "lb-rel-quick-{}-{}",
-                                    m.ts, m.cli_id
-                                )))
-                                .absolute()
-                                .when(m.mine, |el| el.left(px(2.0)))
-                                .when(!m.mine, |el| el.right(px(2.0)))
-                                .top(px(16.0))
-                                .size(px(22.0))
-                                .rounded_full()
-                                .bg(hexa(0x0b1220, 0.72))
-                                .border_1()
-                                .border_color(hexa(0xffffff, 0.14))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(hexa(0xffffff, 0.22)))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(t(lang, "Trả lời nhanh", "Quick reply"))
-                                        .build(window, cx)
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    st_quick_lb.update(cx, |s, cx| {
-                                        s.reply_to = Some(quick_msg.clone());
-                                        cx.notify();
-                                    });
-                                })
-                                .child(icon(IconKind::Reply, 12.0, hex(0xe2e8f0)));
-                            inner = inner.child(
-                                div()
-                                    .relative()
-                                    .w_full()
-                                    .child(row_el)
-                                    .child(quick_btn),
-                            );
+                            inner = inner.child(row_el);
                         }
                         None => {
                             let row_sender = if m.mine {
@@ -2913,16 +2872,20 @@ impl Render for LightboxView {
         // người gửi lên và không làm vùng ảnh co lại khi mở.
         let reply_bar: Option<AnyElement> = if self.reply_open && show_bottom {
             self.ensure_composer(window, cx);
-            let bar_w = (vw - 40.0).min(620.0);
+            // Nếu panel phản hồi đang mở, composer né sang trái panel thay vì đẩy panel lên.
+            let composer_shift = if rail_active { 376.0 } else { 0.0 };
+            let bar_w = (vw - 32.0 - composer_shift).clamp(260.0, 620.0);
             self.composer.clone().map(|comp| {
                 div()
                     .id("lb-reply-bar")
                     .absolute()
-                    .right(px(16.0))
+                    .right(px(16.0 + composer_shift))
                     .bottom(px(bottom_stack_h + 64.0))
                     .w(px(bar_w))
                     .rounded(px(14.0))
                     .overflow_hidden()
+                    .occlude()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .bg(hexa(0x0b1220, 0.86))
                     .border_1()
                     .border_color(hexa(0xffffff, 0.12))
