@@ -190,6 +190,8 @@ pub struct AppStore {
     pub group_call: Option<GroupUi>,
     pub emoji_entries: Vec<api::EmojiEntry>,
     pub lightbox: Option<LightboxState>,
+    /// Lightbox đang hiện ở cửa sổ GPUI riêng (không render overlay ở cửa sổ chính).
+    pub lightbox_in_window: bool,
     pub media_rot: HashMap<String, u32>,
     pub scroll_seq: u64,
 
@@ -459,6 +461,7 @@ impl AppStore {
             group_call: None,
             emoji_entries: Vec::new(),
             lightbox: None,
+            lightbox_in_window: false,
             media_rot: HashMap::new(),
             scroll_seq: 0,
             msg_menu: None,

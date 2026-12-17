@@ -1445,7 +1445,7 @@ impl Render for RootShell {
                 s.sync_open,
                 s.storage_modal_open,
                 s.contact_manager_open.is_some(),
-                s.lightbox.is_some(),
+                s.lightbox.is_some() && !s.lightbox_in_window,
                 s.send_card_open,
                 s.lang(),
             )

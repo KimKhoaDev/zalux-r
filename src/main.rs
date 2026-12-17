@@ -161,6 +161,124 @@ fn open_main_window(
     .detach();
 }
 
+/// Mở cửa sổ lightbox riêng (ảnh/video toàn cảnh như Zalo Web) và đồng bộ vòng đời
+/// theo `store.lightbox`: mở khi có lightbox, đóng + lưu hình học khi đóng.
+fn sync_lightbox_window(
+    store: &Entity<app::AppStore>,
+    slot: &Rc<RefCell<Option<WindowHandle<Root>>>>,
+    cx: &mut App,
+) {
+    let open = store.read(cx).lightbox.is_some();
+    let has = slot.borrow().is_some();
+    if open && !has {
+        let (mut bounds, maximized) = match api::lightbox_window_bounds() {
+            Some((x, y, w, h, max)) => (
+                Bounds::new(
+                    ui::zoom::unscaled_window_origin(x as f64, y as f64),
+                    ui::zoom::unscaled_window_size(w.max(720.0) as f64, h.max(480.0) as f64),
+                ),
+                max,
+            ),
+            None => (
+                Bounds::centered(None, ui::zoom::unscaled_window_size(1100.0, 760.0), cx),
+                false,
+            ),
+        };
+        // Điểm neo ngoài mọi màn hình (đổi máy/màn hình) -> căn giữa lại thay vì mở lạc.
+        let on_any_display = cx.displays().iter().any(|d| {
+            let b = d.bounds();
+            let ox = f32::from(bounds.origin.x);
+            let oy = f32::from(bounds.origin.y);
+            ox >= f32::from(b.origin.x) && ox < f32::from(b.origin.x + b.size.width)
+                && oy >= f32::from(b.origin.y) && oy < f32::from(b.origin.y + b.size.height)
+        });
+        if !on_any_display {
+            bounds = Bounds::centered(None, ui::zoom::unscaled_window_size(1100.0, 760.0), cx);
+        }
+        let window_bounds = if maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(window_bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Zalux".into()),
+                ..Default::default()
+            }),
+            focus: true,
+            show: true,
+            is_resizable: true,
+            is_minimizable: true,
+            app_id: Some("zalux-r-lightbox".to_string()),
+            window_min_size: Some(ui::zoom::unscaled_window_size(720.0, 480.0)),
+            ..Default::default()
+        };
+        let store_entity = store.clone();
+        let slot_open = slot.clone();
+        let open_task = cx.open_window(opts, move |window, cx| {
+            let store_close = store_entity.clone();
+            let slot_close = slot_open.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                save_lightbox_bounds(window);
+                slot_close.borrow_mut().take();
+                store_close.update(cx, |s, cx| {
+                    s.lightbox = None;
+                    s.lightbox_in_window = false;
+                    cx.notify();
+                });
+                true
+            });
+            let view = cx.new(|cx| ui::lightbox::LightboxView::new(store_entity.clone(), cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        });
+        let slot_spawn = slot.clone();
+        let store_flag = store.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| match open_task.await {
+            Ok(handle) => {
+                *slot_spawn.borrow_mut() = Some(handle);
+                store_flag.update(cx, |s, cx| {
+                    s.lightbox_in_window = true;
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                tracing::error!("Không thể mở cửa sổ lightbox: {err:?}");
+                store_flag.update(cx, |s, cx| {
+                    s.lightbox_in_window = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    } else if !open && has {
+        let handle = slot.borrow_mut().take();
+        if let Some(h) = handle {
+            let _ = h.update(cx, |_, window, _| {
+                save_lightbox_bounds(window);
+                window.remove_window();
+            });
+        }
+        store.update(cx, |s, cx| {
+            s.lightbox_in_window = false;
+            cx.notify();
+        });
+    }
+}
+
+fn save_lightbox_bounds(window: &mut gpui::Window) {
+    let maximized = window.is_maximized();
+    let (x, y, w, h) = match window.window_bounds() {
+        WindowBounds::Windowed(b) | WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (
+            f32::from(b.origin.x),
+            f32::from(b.origin.y),
+            f32::from(b.size.width),
+            f32::from(b.size.height),
+        ),
+    };
+    api::save_lightbox_window_bounds(x, y, w, h, maximized);
+}
+
 #[cfg(target_os = "linux")]
 const VULKAN_ICD_DIRS: [&str; 2] = ["/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"];
 
@@ -574,6 +692,17 @@ fn main() {
         let incoming_win: Rc<RefCell<Option<WindowHandle<ui::call_window::IncomingCallWindowView>>>> =
             Rc::new(RefCell::new(None));
         let active_win: Rc<RefCell<Option<WindowHandle<Root>>>> = Rc::new(RefCell::new(None));
+        let lightbox_win: Rc<RefCell<Option<WindowHandle<Root>>>> = Rc::new(RefCell::new(None));
+        // Đồng bộ cửa sổ lightbox riêng theo vòng đời `store.lightbox` (#105 mở rộng):
+        // mở khi có lightbox, đóng (và lưu hình học) khi đóng.
+        {
+            let lb_slot = lightbox_win.clone();
+            let lb_store = store.clone();
+            cx.observe(&store, move |_, cx| {
+                sync_lightbox_window(&lb_store, &lb_slot, cx);
+            })
+            .detach();
+        }
 
         // Đăng ký bộ lắng nghe mức ứng dụng (sống ngay cả khi cửa sổ chính đang thu gọn xuống khay hệ thống).
         {

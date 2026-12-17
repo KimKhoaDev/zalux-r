@@ -3857,6 +3857,126 @@ fn merge_call_content(old: &str, new: &str) -> String {
         self.with_read(user_names_from_conn).unwrap_or_default()
     }
 
+    /// Tin nhắn có trích dẫn (quote) tới `msg_id`/`cli_msg_id` cho trước trong hội thoại,
+    /// mới nhất trước (tối đa 50) — phục vụ danh sách phản hồi liên quan ở lightbox.
+    /// Khớp theo chuỗi trong JSON `content` đã nhúng quote (`"msgId":"…"` / `"cliMsgId":"…"`).
+    pub fn messages_quoting(
+        &self,
+        thread_id: &str,
+        msg_id: &str,
+        cli_msg_id: &str,
+    ) -> Result<Vec<Value>, String> {
+        let thread_id = thread_id.trim();
+        let mut patterns: Vec<String> = Vec::new();
+        for id in [msg_id.trim(), cli_msg_id.trim()] {
+            if id.is_empty() || id == "0" {
+                continue;
+            }
+            for key in ["msgId", "cliMsgId", "qmsgId", "globalMsgId"] {
+                patterns.push(format!("%\"{key}\":\"{id}\"%"));
+                patterns.push(format!("%\"{key}\": \"{id}\"%"));
+            }
+        }
+        if thread_id.is_empty() || patterns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cond = patterns
+            .iter()
+            .map(|_| "content LIKE ?")
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let sql = format!(
+            "SELECT direction, text, sender, COALESCE(sender_uid,''), ts, msg_type, content, \
+                    COALESCE(msg_id,''), COALESCE(cli_msg_id,''), COALESCE(hidden,0), COALESCE(trashed,0) \
+             FROM messages WHERE thread_id = ?1 AND ({cond}) ORDER BY ts DESC LIMIT 200"
+        );
+        self.with_read(|conn| -> Result<Vec<Value>, String> {
+            let mut deleted = deleted_msg_ids_from_conn(conn, thread_id);
+            if let Ok(g) = self.deleted_ids.lock() {
+                for k in g.iter() {
+                    deleted.insert(k.clone());
+                }
+            }
+            let mut wide = true;
+            let mut stmt = match conn.prepare_cached(&sql) {
+                Ok(s) => s,
+                Err(_) => {
+                    // DB cũ thiếu sender_uid/hidden/trashed: giữ nguyên số lượng cột bằng hằng số
+                    // để chỉ số cột trong closure không đổi.
+                    wide = false;
+                    let sql2 = sql
+                        .replace("COALESCE(sender_uid,''),", "'',")
+                        .replace("COALESCE(hidden,0), COALESCE(trashed,0)", "0, 0");
+                    conn.prepare_cached(&sql2).map_err(|e| e.to_string())?
+                }
+            };
+            let mut params: Vec<String> = vec![thread_id.to_string()];
+            for p in &patterns {
+                params.push(p.clone());
+            }
+            let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(refs.iter()), |r| {
+                    let sender_uid: String = if wide {
+                        r.get::<_, String>(3).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let hidden: bool = wide && r.get::<_, i64>(9).unwrap_or(0) == 1;
+                    let trashed: bool = wide && r.get::<_, i64>(10).unwrap_or(0) == 1;
+                    Ok((
+                        r.get::<_, String>(0).unwrap_or_default(),
+                        r.get::<_, String>(1).unwrap_or_default(),
+                        r.get::<_, String>(2).unwrap_or_default(),
+                        sender_uid,
+                        r.get::<_, i64>(4).unwrap_or(0),
+                        r.get::<_, String>(5).unwrap_or_default(),
+                        r.get::<_, String>(6).unwrap_or_default(),
+                        r.get::<_, String>(7).unwrap_or_default(),
+                        r.get::<_, String>(8).unwrap_or_default(),
+                        hidden,
+                        trashed,
+                    ))
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            drop(stmt);
+            let mut out: Vec<Value> = Vec::new();
+            for (dir, text, sender, sender_uid, ts, msg_type, content, mid, cid, hidden, trashed) in rows {
+                if trashed {
+                    continue;
+                }
+                let self_hit = (!msg_id.trim().is_empty() && mid == msg_id.trim())
+                    || (!cli_msg_id.trim().is_empty() && cid == cli_msg_id.trim());
+                if self_hit {
+                    continue;
+                }
+                if is_deleted(&deleted, &mid, &cid) {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "from": dir,
+                    "text": text,
+                    "sender": sender,
+                    "senderUid": sender_uid,
+                    "ts": ts,
+                    "msg_type": msg_type,
+                    "content": content,
+                    "msgId": mid,
+                    "cliMsgId": cid,
+                    "hidden": hidden,
+                }));
+                if out.len() >= 50 {
+                    break;
+                }
+            }
+            out.reverse();
+            Ok(out)
+        })
+        .flatten()
+    }
+
     pub fn history(
         &self,
         thread_id: &str,
@@ -9854,6 +9974,39 @@ mod tests {
         assert_eq!(hist[1]["delivered"], true);
         assert_eq!(hist[2]["seen"], false);
         assert_eq!(hist[2]["delivered"], false);
+    }
+
+    #[test]
+    fn messages_quoting_finds_replies_by_msg_and_cli_id() {
+        let dir = TempDir::new("quoting-find");
+        let db = Db::open(&dir.0).expect("open db");
+        // Tin ảnh gốc (mục tiêu) + tin trả lời trích dẫn nó + tin không liên quan + khác hội thoại.
+        db.cache_message("t1", "them", "An", "[Ảnh]", 1000, Some("m1"), Some("c1"), "chat.photo", "");
+        db.cache_message(
+            "t1",
+            "them",
+            "Bình",
+            "ảnh này đẹp quá",
+            2000,
+            Some("m2"),
+            Some("c2"),
+            "webchat",
+            r#"{"text":"ảnh này đẹp quá","quote":{"msgId":"m1","cliMsgId":"c1"}}"#,
+        );
+        db.cache_message("t1", "me", "Tôi", "cảm ơn bạn", 3000, Some("m3"), Some("c3"), "webchat", r#"{"text":"cảm ơn bạn","quote":{"msgId": "m1"}}"#);
+        db.cache_message("t1", "them", "An", "tin thường", 4000, Some("m4"), Some("c4"), "webchat", "");
+        db.cache_message("t2", "them", "An", "chỗ khác", 5000, Some("m5"), Some("c5"), "webchat", r#"{"quote":{"msgId":"m1"}}"#);
+
+        let by_msg = db.messages_quoting("t1", "m1", "").expect("query");
+        assert_eq!(by_msg.len(), 2, "phải tìm đúng 2 tin trích dẫn trong t1: {by_msg:?}");
+        assert_eq!(by_msg[0]["msgId"], "m2");
+        assert_eq!(by_msg[1]["msgId"], "m3");
+        let by_cli = db.messages_quoting("t1", "", "c1").expect("query cli");
+        assert_eq!(by_cli.len(), 1);
+        assert_eq!(by_cli[0]["msgId"], "m2");
+        // Không có id -> rỗng; id lạ -> rỗng.
+        assert!(db.messages_quoting("t1", "", "").expect("empty").is_empty());
+        assert!(db.messages_quoting("t1", "khong-ton-tai", "").expect("none").is_empty());
     }
 
     #[test]

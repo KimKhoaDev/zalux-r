@@ -24,7 +24,10 @@ use gpui::{
     RenderImage, ScrollDelta, ScrollEvent, SharedString, Subscription, Window, div, img,
     relative,
 };
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
+
+use crate::ui::common::{day_of, fmt_day_sep, fmt_time, render_async_img, render_avatar};
 
 use crate::api;
 use crate::app::{
@@ -123,6 +126,13 @@ pub struct LightboxView {
     video_fullscreen: bool,
     close_reclaim_seq: u64,
     cached_matched_msg_idx: Option<(String, Option<usize>)>,
+    /// Ô nhập trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat).
+    reply_input: Option<Entity<InputState>>,
+    reply_open: bool,
+    /// Các tin đã quote/trả lời ảnh hiện tại (tải từ DB khi chuyển slide).
+    related: Vec<api::Message>,
+    related_for: String,
+    related_loading: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -148,6 +158,10 @@ impl LightboxView {
                 this.backdrop_down_pos = None;
                 this.last_slide_key.clear();
                 this.cached_matched_msg_idx = None;
+                this.reply_open = false;
+                this.related.clear();
+                this.related_for.clear();
+                this.related_loading = false;
                 this.video_fullscreen = false;
                 this.stop_video();
                 if was {
@@ -175,6 +189,11 @@ impl LightboxView {
             video_fullscreen: false,
             close_reclaim_seq: 0,
             cached_matched_msg_idx: None,
+            reply_input: None,
+            reply_open: false,
+            related: Vec::new(),
+            related_for: String::new(),
+            related_loading: false,
             _subs: vec![sub],
         }
     }
@@ -306,6 +325,99 @@ impl LightboxView {
                     None => break,
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Tạo ô nhập trả lời (dùng chung luồng quote/gửi của khung chat) ngay trong lightbox.
+    fn ensure_reply_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reply_input.is_some() {
+            return;
+        }
+        let lang = self.store.read(cx).lang();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Viết phản hồi…",
+                "Write a reply…",
+            ))
+        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            move |this, _input, event: &InputEvent, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false
+                    }
+                ) {
+                    this.send_lightbox_reply(window, cx);
+                }
+            },
+        );
+        self._subs.push(sub);
+        let fh = input.read(cx).focus_handle(cx);
+        self.reply_input = Some(input);
+        window.focus(&fh, cx);
+    }
+
+    /// Gửi trả lời trích dẫn tin ảnh hiện tại bằng đúng luồng composer chính
+    /// (`store.reply_to` + `store.draft` + `send_text_now`), dùng chung với khung chat.
+    fn send_lightbox_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.reply_input.clone() else {
+            return;
+        };
+        let text = input.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(item) = self.store.read(cx).lightbox.as_ref().and_then(|lb| lb.current().cloned()) else {
+            return;
+        };
+        let matched = {
+            let s = self.store.read(cx);
+            s.messages.iter().find(|msg| {
+                (!item.msg_id.is_empty() && msg.id == item.msg_id)
+                    || (!item.cli_id.is_empty() && msg.cli_id == item.cli_id)
+            }).cloned()
+        };
+        let Some(msg) = matched else {
+            return;
+        };
+        self.store.update(cx, |s, cx| {
+            s.reply_to = Some(msg);
+            s.draft = text;
+            cx.notify();
+        });
+        chat_actions::send_text_now(self.store.clone(), cx);
+        input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.reply_open = false;
+        cx.notify();
+    }
+
+    /// Nạp các tin đã quote/trả lời tin ảnh hiện tại từ DB (một lần cho mỗi slide).
+    fn fetch_related(&mut self, tid: String, msg_id: String, cli_id: String, cx: &mut Context<Self>) {
+        let key = self.last_slide_key.clone();
+        if self.related_for == key || self.related_loading {
+            return;
+        }
+        self.related_for = key.clone();
+        self.related_loading = true;
+        self.related.clear();
+        cx.spawn(async move |this, cx| {
+            let rows = spawn_bg(async move { api::related_replies(&tid, &msg_id, &cli_id) })
+                .await
+                .unwrap_or_default();
+            this.update(cx, |this, cx| {
+                if this.last_slide_key == key {
+                    this.related = rows;
+                    this.related_loading = false;
+                    cx.notify();
+                }
+            })
+            .ok();
         })
         .detach();
     }
@@ -631,6 +743,15 @@ impl Render for LightboxView {
             }
             let _ = media_cache::flush_dropped_images_in_window(window, cx);
             self.prefetch_neighbors(cx);
+            if let Some(th) = self
+                .store
+                .read(cx)
+                .threads
+                .iter()
+                .find(|t| t.id == item.thread_id)
+            {
+                window.set_window_title(&th.name);
+            }
         }
 
         let multi = total > 1;
@@ -655,7 +776,12 @@ impl Render for LightboxView {
         } else {
             20.0_f32
         };
-        let stage_w = if vid_fs { vw } else { (vw - 128.0).max(1.0) };
+        let rail_w = if vid_fs || (self.related.is_empty() && !self.related_loading) {
+            0.0
+        } else {
+            290.0
+        };
+        let stage_w = if vid_fs { vw } else { (vw - 128.0 - rail_w).max(240.0) };
         let stage_h = if vid_fs {
             vh
         } else {
@@ -801,6 +927,30 @@ impl Render for LightboxView {
                 None,
                 move |_, _| {
                     crate::app::open_external(&url_ext);
+                },
+            ));
+        }
+
+        // Trả lời nhanh ngay trong lightbox (dùng chung luồng quote/gửi với khung chat)
+        {
+            let view_reply = cx.entity().clone();
+            tools = tools.child(lb_tool_btn(
+                "lb-reply-toggle",
+                t(lang, "Trả lời tin này", "Reply to this message"),
+                IconKind::Reply,
+                None,
+                move |window, cx| {
+                    view_reply.update(cx, |this, cx| {
+                        this.reply_open = !this.reply_open;
+                        if this.reply_open {
+                            this.ensure_reply_input(window, cx);
+                            if let Some(inp) = this.reply_input.clone() {
+                                let fh = inp.read(cx).focus_handle(cx);
+                                window.focus(&fh, cx);
+                            }
+                        }
+                        cx.notify();
+                    });
                 },
             ));
         }
@@ -1778,6 +1928,57 @@ impl Render for LightboxView {
             resolved_idx.and_then(|i| s.messages.get(i).map(|msg| (i, msg.clone())))
         };
 
+        // Nạp các tin đã quote/trả lời ảnh này từ DB (một lần cho mỗi slide).
+        if let Some((_, matched)) = matched_msg.as_ref() {
+            self.fetch_related(
+                item.thread_id.clone(),
+                matched.id.clone(),
+                matched.cli_id.clone(),
+                cx,
+            );
+        }
+        // Dữ liệu hàng người gửi + chú thích: (avatar, tên, giờ, caption thật).
+        let sender_meta: Option<(String, String, String, String)> =
+            matched_msg.as_ref().map(|(_, msg)| {
+                let s = self.store.read(cx);
+                let (avatar, name) = if msg.mine {
+                    (s.me.avatar.clone(), s.me.name.clone())
+                } else {
+                    let av = s
+                        .threads
+                        .iter()
+                        .find(|t| t.id == item.thread_id)
+                        .map(|t| t.avatar.clone())
+                        .filter(|a| !a.is_empty())
+                        .or_else(|| {
+                            s.friends
+                                .iter()
+                                .find(|f| f.uid == msg.sender_uid)
+                                .map(|f| f.avatar.clone())
+                        })
+                        .unwrap_or_default();
+                    let nm = if !msg.sender.trim().is_empty() {
+                        msg.sender.clone()
+                    } else {
+                        msg.sender_uid.clone()
+                    };
+                    (av, nm)
+                };
+                let caption = {
+                    let c = api::photo_caption_of(msg);
+                    if !c.trim().is_empty()
+                        && !matches!(c.trim(), "[Ảnh]" | "[Hình ảnh]" | "[Tin nhắn]")
+                    {
+                        c
+                    } else if matches!(msg.text.trim(), "[Ảnh]" | "[Hình ảnh]" | "[Tin nhắn]" | "") {
+                        String::new()
+                    } else {
+                        msg.text.clone()
+                    }
+                };
+                (avatar, name, fmt_time(msg.ts), caption)
+            });
+
         if !vid_fs {
             if let Some((msg_idx, msg)) = matched_msg {
                 let lb_pal = palette("dark");
@@ -1858,6 +2059,328 @@ impl Render for LightboxView {
             }
         }
 
+        // Hàng người gửi + chú thích dưới sân khấu (avatar/tên/giờ/caption của tin ảnh).
+        let sender_row: Option<AnyElement> = sender_meta.as_ref().map(|(avatar, name, timelabel, caption)| {
+            let mut meta = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hex(0xeef3fb))
+                                .child(name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(hexa(0xffffff, 0.55))
+                                .child(timelabel.clone()),
+                        ),
+                );
+            if !caption.trim().is_empty() {
+                meta = meta.child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hex(0xdbe4f5))
+                        .child(caption.clone()),
+                );
+            }
+            div()
+                .id("lb-sender-row")
+                .w_full()
+                .px(px(18.0))
+                .py(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .bg(hexa(0x000000, 0.36))
+                .border_t_1()
+                .border_color(hexa(0xffffff, 0.08))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(render_avatar(&self.store, avatar, name, 34.0, false, pal, cx))
+                .child(meta)
+                .into_any_element()
+        });
+
+        // Rail phải: các tin đã quote/trả lời ảnh này (gom theo ngày).
+        let rail: Option<AnyElement> = if vid_fs || (self.related.is_empty() && !self.related_loading) {
+            None
+        } else {
+            let mut inner = div()
+                .id("lb-related-scroll")
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            let mut last_day = (0, 0, 0);
+            for m in &self.related {
+                if day_of(m.ts) != last_day {
+                    last_day = day_of(m.ts);
+                    inner = inner.child(
+                        div()
+                            .w_full()
+                            .py(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .px(px(10.0))
+                                    .py(px(2.5))
+                                    .rounded_full()
+                                    .bg(hexa(0xffffff, 0.10))
+                                    .text_size(px(11.0))
+                                    .text_color(hex(0xbcc7d9))
+                                    .child(fmt_day_sep(m.ts, lang)),
+                            ),
+                    );
+                }
+                let row_sender = if m.mine { self.store.read(cx).me.name.clone() } else { m.sender.clone() };
+                let row_text = api::preview_text(m);
+                let row_ts = m.ts;
+                let row_tid = item.thread_id.clone();
+                let st_jump = self.store.clone();
+                let mut row = div()
+                    .id(SharedString::from(format!("lb-rel-{}-{}", m.ts, m.cli_id)))
+                    .w_full()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(9.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hexa(0xffffff, 0.08)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        st_jump.update(cx, |s, cx| {
+                            s.flash_ts = row_ts;
+                            s.lightbox = None;
+                            cx.emit(AppEvent::FocusMainWindow);
+                            cx.notify();
+                        });
+                        chat_actions::select_thread(st_jump.clone(), row_tid.clone(), cx);
+                    });
+                if let Some(att) = m.attachment.as_ref() {
+                    let tsrc = if !att.thumb.trim().is_empty() {
+                        att.thumb.clone()
+                    } else {
+                        att.href.clone()
+                    };
+                    if !tsrc.trim().is_empty() {
+                        row = row.child(render_async_img(&self.store, &tsrc, 120, 0, 44.0, 44.0, 6.0, pal, cx));
+                    }
+                }
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hex(0xeef3fb))
+                                        .truncate()
+                                        .child(row_sender),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(hexa(0xffffff, 0.55))
+                                        .child(fmt_time(row_ts)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(17.0))
+                                .text_color(hex(0xdbe4f5))
+                                .child(row_text),
+                        ),
+                );
+                inner = inner.child(row);
+            }
+            if self.related_loading && self.related.is_empty() {
+                inner = inner.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(hexa(0xffffff, 0.55))
+                        .child(t(lang, "Đang tải phản hồi liên quan…", "Loading related replies…")),
+                );
+            }
+            Some(
+                div()
+                    .id("lb-related-rail")
+                    .w(px(290.0))
+                    .flex_shrink_0()
+                    .h_full()
+                    .bg(hexa(0x000000, 0.36))
+                    .border_l_1()
+                    .border_color(hexa(0xffffff, 0.08))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(10.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hex(0xeef3fb))
+                            .child(format!(
+                                "{} ({})",
+                                t(lang, "Phản hồi liên quan", "Related replies"),
+                                self.related.len()
+                            )),
+                    )
+                    .child(inner)
+                    .into_any_element(),
+            )
+        };
+
+        // Thanh trả lời nhanh ngay trong lightbox (quote dùng chung luồng gửi với khung chat).
+        let reply_bar: Option<AnyElement> = if self.reply_open {
+            self.ensure_reply_input(window, cx);
+            let input_el = self.reply_input.clone().map(|inp| {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(Input::new(&inp))
+            });
+            let view_send = cx.entity().clone();
+            let view_close_bar = cx.entity().clone();
+            let chip_sender = sender_meta
+                .as_ref()
+                .map(|(_, name, _, _)| name.clone())
+                .unwrap_or_default();
+            let chip_text = sender_meta
+                .as_ref()
+                .map(|(_, _, _, caption)| {
+                    if caption.trim().is_empty() {
+                        t(lang, "[Ảnh]", "[Photo]").to_string()
+                    } else {
+                        caption.clone()
+                    }
+                })
+                .unwrap_or_default();
+            let chip_thumb_src = if !item.thumb.trim().is_empty() {
+                item.thumb.clone()
+            } else {
+                item.url.clone()
+            };
+            let mut chip = div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(render_async_img(&self.store, &chip_thumb_src, 120, 0, 36.0, 36.0, 6.0, pal, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hex(0xeef3fb))
+                                .truncate()
+                                .child(chip_sender),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(hex(0xbcc7d9))
+                                .truncate()
+                                .child(chip_text),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("lb-reply-close")
+                        .size(px(26.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hexa(0xffffff, 0.16)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            view_close_bar.update(cx, |this, cx| {
+                                this.reply_open = false;
+                                cx.notify();
+                            });
+                        })
+                        .child(icon(IconKind::Close, 13.0, hex(0xffffff))),
+                );
+            let _ = &mut chip;
+            Some(
+                div()
+                    .id("lb-reply-bar")
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .bg(hexa(0x000000, 0.42))
+                    .border_t_1()
+                    .border_color(hexa(0xffffff, 0.08))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(chip)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .when_some(input_el, |el, inp| el.child(inp))
+                            .child(lb_tool_btn(
+                                "lb-reply-send",
+                                t(lang, "Gửi trả lời", "Send reply"),
+                                IconKind::Send,
+                                Some(t(lang, "Gửi", "Send")),
+                                move |window, cx| {
+                                    view_send.update(cx, |this, cx| {
+                                        this.send_lightbox_reply(window, cx);
+                                    });
+                                },
+                            )),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
         // --- Dải Filmstrip thumbnail bên dưới ---
         let mut root = div()
             .id("lb-root")
@@ -1904,7 +2427,17 @@ impl Render for LightboxView {
                 }
             }))
             .when(!vid_fs, |el| el.child(top_bar))
-            .child(stage_wrap);
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .child(stage_wrap.min_w(px(0.0)))
+                    .when_some(rail, |el, r| el.child(r)),
+            )
+            .when_some(sender_row, |el, r| el.child(r))
+            .when_some(reply_bar, |el, b| el.child(b));
 
         if multi && !vid_fs {
             let (win_start, win_end) = filmstrip_window(total, index, FILMSTRIP_WINDOW);
