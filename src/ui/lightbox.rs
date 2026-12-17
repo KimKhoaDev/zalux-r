@@ -146,11 +146,16 @@ pub struct LightboxView {
     related_loading: bool,
     /// Rail phản hồi liên quan đang bung (hover vào chip cạnh nút Bình luận).
     rail_expanded: bool,
+    /// Click vào chip/panel để ghim mở, không tự tắt khi rời chuột.
+    rail_pinned: bool,
     /// Chuột đang trên chip / trên panel (panel chỉ đóng khi rời cả hai, trễ 140ms).
     rail_hover_chip: bool,
     rail_hover_panel: bool,
     /// Chuỗi chống nháy khi di chuột từ chip sang panel (đóng trễ 140ms).
     rail_close_seq: u64,
+    /// Chữ ký dữ liệu hội thoại để tự nạp lại phản hồi liên quan realtime.
+    related_sig: String,
+    related_refresh_seq: u64,
     /// Bitmask vùng mép đang hover khi zoom/kéo: 1=trên, 2=trái, 4=phải, 8=dưới.
     mouse_edges: u8,
     /// Chiều cao vùng chrome đáy (để tính vùng hover mép dưới).
@@ -191,9 +196,11 @@ impl LightboxView {
                 this.related_for.clear();
                 this.related_loading = false;
                 this.rail_expanded = false;
+                this.rail_pinned = false;
                 this.rail_hover_chip = false;
                 this.rail_hover_panel = false;
                 this.rail_close_seq = 0;
+                this.related_sig.clear();
                 this.mouse_edges = 0;
                 this.video_fullscreen = false;
                 this.stop_video();
@@ -201,6 +208,75 @@ impl LightboxView {
                     media_cache::release_after_lightbox();
                     let _ = media_cache::flush_dropped_images(cx);
                     this.schedule_post_close_reclaim(cx);
+                }
+            } else {
+                // Realtime: mỗi khi hội thoại của ảnh có tin mới / đổi preview thì nạp lại
+                // danh sách phản hồi liên quan (debounce 220ms) để chip đếm số và panel
+                // cập nhật ngay cả khi đang hover/mở.
+                let info = {
+                    let s = store.read(cx);
+                    if let Some(it) = s.lightbox.as_ref().and_then(|lb| lb.current()) {
+                        let tid = it.thread_id.clone();
+                        let mid = it.msg_id.clone();
+                        let cid = it.cli_id.clone();
+                        let mut sig = String::new();
+                        if let Some(th) = s.threads.iter().find(|t| t.id == tid) {
+                            sig.push_str(&format!("t:{}:{}:{};", th.last_ts, th.last, th.unread));
+                        }
+                        if s.active.as_deref() == Some(tid.as_str()) {
+                            if let Some(last) = s.messages.last() {
+                                sig.push_str(&format!(
+                                    "m:{}:{}:{}:{};",
+                                    s.messages.len(),
+                                    last.id,
+                                    last.cli_id,
+                                    last.ts
+                                ));
+                            }
+                        }
+                        Some((tid, mid, cid, sig))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((tid, mid, cid, sig)) = info {
+                    if !tid.is_empty()
+                        && (!mid.is_empty() || !cid.is_empty())
+                        && this.related_sig != sig
+                    {
+                        this.related_sig = sig;
+                        this.related_refresh_seq = this.related_refresh_seq.wrapping_add(1);
+                        let seq = this.related_refresh_seq;
+                        let slide_key_now = this.last_slide_key.clone();
+                        cx.spawn(async move |weak, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(220))
+                                .await;
+                            let still_same = weak
+                                .update(cx, |this, _cx| {
+                                    this.related_refresh_seq == seq
+                                        && this.last_slide_key == slide_key_now
+                                })
+                                .unwrap_or(false);
+                            if !still_same {
+                                return;
+                            }
+                            let rows = spawn_bg(async move {
+                                api::related_replies(&tid, &mid, &cid)
+                            })
+                            .await
+                            .unwrap_or_default();
+                            let _ = weak.update(cx, |this, cx| {
+                                if this.related_refresh_seq == seq
+                                    && this.last_slide_key == slide_key_now
+                                {
+                                    this.related = rows;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
                 }
             }
             cx.notify();
@@ -279,9 +355,12 @@ impl LightboxView {
             related_for: String::new(),
             related_loading: false,
             rail_expanded: false,
+            rail_pinned: false,
             rail_hover_chip: false,
             rail_hover_panel: false,
             rail_close_seq: 0,
+            related_sig: String::new(),
+            related_refresh_seq: 0,
             mouse_edges: 0,
             edge_bottom_h: 0.0,
             _subs: vec![sub, bounds_sub],
@@ -476,9 +555,11 @@ impl LightboxView {
         self.reply_target = None;
         self.reply_seen_key.clear();
         self.rail_expanded = false;
+        self.rail_pinned = false;
         self.rail_hover_chip = false;
         self.rail_hover_panel = false;
         self.rail_close_seq = 0;
+        self.related_sig.clear();
         self.mouse_edges = 0;
         if had_reply {
             chat_actions::clear_reply_and_draft(self.store.clone(), cx);
@@ -796,9 +877,12 @@ impl Render for LightboxView {
             self.related_for.clear();
             self.related_loading = false;
             self.rail_expanded = false;
+            self.rail_pinned = false;
             self.rail_hover_chip = false;
             self.rail_hover_panel = false;
             self.rail_close_seq = 0;
+            self.related_sig.clear();
+            self.related_refresh_seq = self.related_refresh_seq.wrapping_add(1);
             self.mouse_edges = 0;
             if item.video {
                 self.start_video_for_url(item.url.clone(), cx);
@@ -896,13 +980,12 @@ impl Render for LightboxView {
         // giữa thanh trên và chồng dưới, không bị thanh nào che lúc mới nạp.
         let top_bar_h = if vid_fs { 0.0_f32 } else { 48.0_f32 };
         let strip_h = if vid_fs || !multi { 0.0_f32 } else { 76.0_f32 };
+        // Vùng dành cho ảnh cố định (chỉ người gửi + filmstrip) để mở composer trả lời
+        // không làm ảnh co giãn hay đẩy đáy Zalo lên.
         let bottom_reserved = if vid_fs {
             0.0_f32
         } else {
-            (50.0
-                + if self.reply_open { 120.0 } else { 0.0 }
-                + strip_h)
-                .min((vh - top_bar_h - 140.0).max(0.0))
+            (50.0 + strip_h).min((vh - top_bar_h - 140.0).max(0.0))
         };
         let zoomed = !vid_fs
             && (self.zoom > 1.01
@@ -1833,25 +1916,17 @@ impl Render for LightboxView {
                     }
                 }),
             )
-            .on_click(cx.listener(|this, ev: &gpui::ClickEvent, window, cx| {
+            .on_click(cx.listener(|this, _ev: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let down_pos = this.backdrop_down_pos.take();
-                let is_clean_backdrop_click = down_pos.is_some_and(|(x0, y0)| {
-                    let x1 = logical(ev.position().x) as f64;
-                    let y1 = logical(ev.position().y) as f64;
-                    (x1 - x0).abs() <= 6.0 && (y1 - y0).abs() <= 6.0
-                });
-                if !is_clean_backdrop_click {
-                    return;
-                }
+                this.backdrop_down_pos = None;
+                // Click nền không đóng lightbox (tránh nhầm thao tác); chỉ đóng bằng
+                // nút X cửa sổ hoặc Esc. Video fullscreen thì click để thoát fullscreen.
                 if this.video_fullscreen {
                     this.video_fullscreen = false;
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
                     }
                     cx.notify();
-                } else if this.zoom <= 1.01 {
-                    this.close(cx);
                 }
             }))
             .child(stage_inner);
@@ -2060,9 +2135,7 @@ impl Render for LightboxView {
         let bottom_stack_h = if vid_fs {
             0.0
         } else {
-            (if sender_meta.is_some() { 50.0 } else { 0.0 })
-                + if self.reply_open { 120.0 } else { 0.0 }
-                + strip_h
+            (if sender_meta.is_some() { 50.0 } else { 0.0 }) + strip_h
         };
 
         if !vid_fs {
@@ -2314,6 +2387,14 @@ impl Render for LightboxView {
                                     .build(window, cx)
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                // Click chip để ghim mở panel, không tự tắt khi rời chuột.
+                                this.rail_pinned = !this.rail_pinned;
+                                this.rail_expanded = this.rail_pinned
+                                    || this.rail_hover_chip
+                                    || this.rail_hover_panel;
+                                cx.notify();
+                            }))
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                 this.rail_close_seq = this.rail_close_seq.wrapping_add(1);
                                 this.rail_hover_chip = *hovered;
@@ -2322,7 +2403,7 @@ impl Render for LightboxView {
                                         this.rail_expanded = true;
                                     }
                                     cx.notify();
-                                } else if !this.rail_hover_panel {
+                                } else if !this.rail_hover_panel && !this.rail_pinned {
                                     let seq = this.rail_close_seq;
                                     cx.spawn(async move |weak, cx| {
                                         cx.background_executor()
@@ -2332,6 +2413,7 @@ impl Render for LightboxView {
                                             if this.rail_close_seq == seq
                                                 && !this.rail_hover_chip
                                                 && !this.rail_hover_panel
+                                                && !this.rail_pinned
                                                 && this.rail_expanded
                                             {
                                                 this.rail_expanded = false;
@@ -2440,8 +2522,11 @@ impl Render for LightboxView {
             None
         } else {
             let rail_w = 360.0_f32;
-            let rail_h_full = (vh - top_bar_h - bottom_stack_h - 88.0)
-                .clamp(180.0, 460.0);
+            let rail_bottom = bottom_stack_h
+                + 62.0
+                + if self.reply_open { 190.0 } else { 0.0 };
+            let rail_h_full = (vh - top_bar_h - rail_bottom - 12.0)
+                .clamp(160.0, 460.0);
             let hdr = div()
                 .id("lb-related-hdr")
                 .w_full()
@@ -2453,6 +2538,7 @@ impl Render for LightboxView {
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, _, cx| {
+                    this.rail_pinned = false;
                     this.rail_expanded = false;
                     cx.notify();
                 }))
@@ -2476,7 +2562,7 @@ impl Render for LightboxView {
                 .id("lb-related-rail")
                 .absolute()
                 .right(px(20.0))
-                .bottom(px(bottom_stack_h + 62.0))
+                .bottom(px(rail_bottom))
                 .w(px(rail_w))
                 .h(px(rail_h_full))
                 .rounded(px(14.0))
@@ -2486,8 +2572,17 @@ impl Render for LightboxView {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.rail_pinned {
+                            this.rail_pinned = true;
+                            this.rail_expanded = true;
+                            cx.notify();
+                        }
+                    }),
+                )
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.rail_close_seq = this.rail_close_seq.wrapping_add(1);
                     this.rail_hover_panel = *hovered;
@@ -2496,7 +2591,7 @@ impl Render for LightboxView {
                             this.rail_expanded = true;
                         }
                         cx.notify();
-                    } else if !this.rail_hover_chip {
+                    } else if !this.rail_hover_chip && !this.rail_pinned {
                         let seq = this.rail_close_seq;
                         cx.spawn(async move |weak, cx| {
                             cx.background_executor()
@@ -2506,6 +2601,7 @@ impl Render for LightboxView {
                                 if this.rail_close_seq == seq
                                     && !this.rail_hover_chip
                                     && !this.rail_hover_panel
+                                    && !this.rail_pinned
                                     && this.rail_expanded
                                 {
                                     this.rail_expanded = false;
@@ -2740,42 +2836,35 @@ impl Render for LightboxView {
         // Thanh trả lời nhanh ngay trong lightbox: composer thật dùng chung với khung
         // chat chính (quote bar + ô nhập + nút gửi giống hệt), đích trích dẫn theo
         // `store.reply_to` như dock/rail/menu chuột phải đã đặt.
+        // Composer trả lời: overlay nổi bên phải phía trên dock, không đẩy dock/filmstrip/
+        // người gửi lên và không làm vùng ảnh co lại khi mở.
         let reply_bar: Option<AnyElement> = if self.reply_open && show_bottom {
             self.ensure_composer(window, cx);
-            let bar_w = (vw - 32.0).min(620.0);
+            let bar_w = (vw - 40.0).min(620.0);
             self.composer.clone().map(|comp| {
                 div()
-                    .id("lb-reply-bar-wrap")
-                    .w_full()
-                    .px(px(16.0))
-                    .pb(px(6.0))
-                    .flex()
-                    .justify_end()
+                    .id("lb-reply-bar")
+                    .absolute()
+                    .right(px(16.0))
+                    .bottom(px(bottom_stack_h + 64.0))
+                    .w(px(bar_w))
+                    .rounded(px(14.0))
+                    .overflow_hidden()
+                    .bg(hexa(0x0b1220, 0.86))
+                    .border_1()
+                    .border_color(hexa(0xffffff, 0.12))
+                    .shadow_lg()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .id("lb-reply-bar")
-                            .w(px(bar_w))
-                            .rounded(px(14.0))
-                            .overflow_hidden()
-                            .bg(hexa(0x0b1220, 0.86))
-                            .border_1()
-                            .border_color(hexa(0xffffff, 0.12))
-                            .shadow_lg()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(comp.into_any_element())
-                            .with_animation(
-                                ("lb-reply-bar-in", 1u64),
-                                gpui::Animation::new(Duration::from_millis(190))
-                                    .with_easing(gpui::ease_out_quint()),
-                                |el, delta| {
-                                    el.opacity(0.15 + 0.85 * delta)
-                                        .pb(px((1.0 - delta) * 8.0))
-                                },
-                            )
-                            .into_any_element(),
+                    .child(comp.into_any_element())
+                    .with_animation(
+                        ("lb-reply-bar-in", 1u64),
+                        gpui::Animation::new(Duration::from_millis(190))
+                            .with_easing(gpui::ease_out_quint()),
+                        |el, delta| {
+                            el.opacity(0.15 + 0.85 * delta)
+                                .pb(px((1.0 - delta) * 10.0))
+                        },
                     )
                     .into_any_element()
             })
@@ -2992,7 +3081,6 @@ impl Render for LightboxView {
             .flex()
             .flex_col()
             .when_some(sender_row, |el, r| el.child(r))
-            .when_some(reply_bar, |el, b| el.child(b))
             .when_some(strip_wrap_opt, |el, s| el.child(s));
 
         let mut root = div()
@@ -3025,6 +3113,7 @@ impl Render for LightboxView {
                         this.reply_seen_key.clear();
                         cx.notify();
                     } else if this.rail_expanded {
+                        this.rail_pinned = false;
                         this.rail_expanded = false;
                         cx.notify();
                     } else {
@@ -3079,14 +3168,13 @@ impl Render for LightboxView {
             )
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
+                // Chỉ nút X cửa sổ hoặc Esc mới đóng lightbox.
                 if this.video_fullscreen {
                     this.video_fullscreen = false;
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
                     }
                     cx.notify();
-                } else {
-                    this.close(cx);
                 }
             }))
             .child(
@@ -3108,6 +3196,7 @@ impl Render for LightboxView {
                         ))
                     })
                     .when_some(rail, |el, r| el.child(r))
+                    .when_some(reply_bar, |el, b| el.child(b))
                     .child(bottom_stack),
             );
 
