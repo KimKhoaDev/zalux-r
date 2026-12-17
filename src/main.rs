@@ -645,10 +645,21 @@ fn main() {
 
     // `QuitMode::Explicit`: bắt buộc trên Linux để GPUI KHÔNG tự gọi `cx.quit()` khi bấm X đóng
     // cửa sổ cuối cùng — Zalux mặc định thu gọn xuống khay hệ thống và chỉ thoát hẳn từ menu tray.
-    gpui_platform::application()
+    #[cfg(target_os = "macos")]
+    let reopen_store: Rc<RefCell<Option<Entity<app::AppStore>>>> = Rc::new(RefCell::new(None));
+    let application = gpui_platform::application()
         .with_quit_mode(QuitMode::Explicit)
-        .with_assets(ui::icons::ZaluxAssets)
-        .run(move |cx: &mut App| {
+        .with_assets(ui::icons::ZaluxAssets);
+    #[cfg(target_os = "macos")]
+    {
+        let reopen_store = reopen_store.clone();
+        application.on_reopen(move |cx| {
+            if let Some(store) = reopen_store.borrow().clone() {
+                store.update(cx, |_, cx| cx.emit(app::AppEvent::FocusMainWindow));
+            }
+        });
+    }
+    application.run(move |cx: &mut App| {
         gpui_component::init(cx);
 
         // Nạp sẵn bộ font OFL (Inter + Be Vietnam Pro) cho tuỳ chọn đổi font tức thì trong Cài đặt.
@@ -684,6 +695,10 @@ fn main() {
         });
 
         let store = cx.new(|_| app::AppStore::new());
+        #[cfg(target_os = "macos")]
+        {
+            *reopen_store.borrow_mut() = Some(store.clone());
+        }
         ui::zoom::init(store.clone(), cx);
         let (initial_theme, initial_font, initial_primary) = {
             let s = store.read(cx);
@@ -935,9 +950,10 @@ fn main() {
                     return;
                 }
 
-                let keep_in_tray = (hidden_closed.get()
-                    || store_closed.read(cx).shell_settings.minimize_to_tray)
-                    && system::SystemManager::tray_available();
+                let keep_in_tray = cfg!(target_os = "macos")
+                    || ((hidden_closed.get()
+                        || store_closed.read(cx).shell_settings.minimize_to_tray)
+                        && system::SystemManager::tray_available());
                 if cx.windows().is_empty() && (system::is_quitting() || !keep_in_tray) {
                     let had_sync = api::force_stop_sync_now();
                     system::mark_quitting();
