@@ -8569,7 +8569,10 @@ fn raw_indicates_e2ee(raw: &str) -> bool {
     if raw.is_empty() || !(raw.contains("e2ee") || raw.contains("E2EE")) {
         return false;
     }
-    fn check(v: &Value) -> bool {
+    fn check(v: &Value, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
         match v {
             Value::Object(map) => {
                 if map
@@ -8593,15 +8596,15 @@ fn raw_indicates_e2ee(raw: &str) -> bool {
                 }) {
                     return true;
                 }
-                map.values().any(check)
+                map.values().any(|x| check(x, depth + 1))
             }
-            Value::Array(arr) => arr.iter().any(check),
+            Value::Array(arr) => arr.iter().any(|x| check(x, depth + 1)),
             Value::String(s) => {
                 if s.contains("chat.e2ee.replace") {
                     return true;
                 }
                 match serde_json::from_str::<Value>(s) {
-                    Ok(inner) => check(&inner),
+                    Ok(inner) => check(&inner, depth + 1),
                     Err(_) => false,
                 }
             }
@@ -8609,7 +8612,7 @@ fn raw_indicates_e2ee(raw: &str) -> bool {
         }
     }
     match serde_json::from_str::<Value>(raw) {
-        Ok(v) => check(&v),
+        Ok(v) => check(&v, 0),
         Err(_) => raw.contains("chat.e2ee.replace"),
     }
 }
