@@ -1108,6 +1108,19 @@ impl ChatPaneView {
                     .map(super::wallpaper::background),
             )
             .child(stream_stage)
+            .when_some(pinned_bar, |el, bar| {
+                // Thanh ghim nổi tuyệt đối trên mép trên khung nền (nền nằm sau thanh ghim),
+                // KHÔNG chiếm chiều cao luồng nên khung chat không bị thu nhỏ/giật độ cao
+                // mỗi khi có hoặc gỡ tin ghim.
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(bar),
+                )
+            })
             .child(bottom_overlay);
 
         // 7. Root ChatPane + kéo-thả tệp/ảnh trên toàn khung hội thoại (#29) + Dropdown ChatMenu
@@ -1137,7 +1150,6 @@ impl ChatPaneView {
             })
             .child(header)
             .when_some(search_bar, |el, bar| el.child(bar))
-            .when_some(pinned_bar, |el, bar| el.child(bar))
             .child(chat_canvas);
 
         if chat_menu_open {
