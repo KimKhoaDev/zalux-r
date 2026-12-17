@@ -551,7 +551,7 @@ fn show(req: &NotificationRequest) {
     use tracing::debug;
 
     static AUTH_REQUESTED: OnceLock<()> = OnceLock::new();
-    let center = unsafe { UNUserNotificationCenter::current() };
+    let center = UNUserNotificationCenter::currentNotificationCenter();
 
     // Xin quyền thông báo đúng một lần ở lần bắn đầu tiên: hệ thống sẽ hiện hộp hỏi quyền
     // và Zalux xuất hiện trong Settings > Notifications như mọi app khác (#99). Trước đây
@@ -566,35 +566,27 @@ fn show(req: &NotificationRequest) {
                 debug!("[shell] macOS notification authorization denied: {error:?}");
             }
         });
-        unsafe {
-            center.requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert
-                    | UNAuthorizationOptions::Sound
-                    | UNAuthorizationOptions::Badge,
-                Some(&handler),
-            );
-        }
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert
+                | UNAuthorizationOptions::Sound
+                | UNAuthorizationOptions::Badge,
+            &handler,
+        );
     }
 
-    let content = unsafe { UNMutableNotificationContent::new() };
-    unsafe {
-        content.setTitle(&NSString::from_str(&req.title));
-        content.setBody(&NSString::from_str(&req.body));
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
-    }
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(&req.title));
+    content.setBody(&NSString::from_str(&req.body));
+    content.setSound(Some(&UNNotificationSound::defaultSound()));
 
-    let trigger = unsafe { UNTimeIntervalNotificationTrigger::new_withTimeInterval_repeats(1.0, false) };
+    let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(1.0, false);
     let identifier = format!("zalux:{}:{}", req.thread_id, req.dbus_id);
-    let request = unsafe {
-        UNNotificationRequest::new_withIdentifier_content_trigger(
-            &NSString::from_str(&identifier),
-            &content,
-            trigger.as_deref(),
-        )
-    };
-    unsafe {
-        center.addNotificationRequest_withCompletionHandler(&request, None);
-    }
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str(&identifier),
+        &content,
+        Some(&trigger),
+    );
+    center.addNotificationRequest_withCompletionHandler(&request, None);
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
