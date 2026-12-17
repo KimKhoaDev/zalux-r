@@ -985,7 +985,8 @@ impl Render for LightboxView {
         let bottom_reserved = if vid_fs {
             0.0_f32
         } else {
-            (50.0 + strip_h).min((vh - top_bar_h - 140.0).max(0.0))
+            ((if is_video { 0.0 } else { 50.0 }) + strip_h)
+                .min((vh - top_bar_h - 140.0).max(0.0))
         };
         let zoomed = !vid_fs
             && (self.zoom > 1.01
@@ -1017,7 +1018,7 @@ impl Render for LightboxView {
             .gap(px(6.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
-        if !is_video {
+        {
             let view_zo = cx.entity().clone();
             tools = tools.child(lb_tool_btn(
                 "lb-zoom-out",
@@ -1071,16 +1072,18 @@ impl Render for LightboxView {
                 },
             ));
 
-            let view_rot = cx.entity().clone();
-            tools = tools.child(lb_tool_btn(
-                "lb-rotate",
-                t(lang, "Xoay 90° (R)", "Rotate 90° (R)"),
-                IconKind::RotateCw,
-                None,
-                move |_, cx| {
-                    view_rot.update(cx, |this, cx| this.rotate_current(cx));
-                },
-            ));
+            if !is_video {
+                let view_rot = cx.entity().clone();
+                tools = tools.child(lb_tool_btn(
+                    "lb-rotate",
+                    t(lang, "Xoay 90° (R)", "Rotate 90° (R)"),
+                    IconKind::RotateCw,
+                    None,
+                    move |_, cx| {
+                        view_rot.update(cx, |this, cx| this.rotate_current(cx));
+                    },
+                ));
+            }
         }
 
         // Các thao tác còn lại (sao chép/lưu cloud/tải xuống/mở ngoài/trả lời) nằm ở
@@ -1153,24 +1156,28 @@ impl Render for LightboxView {
                 None
             };
             let avail_w = (vw - if vid_fs { 16.0 } else { 88.0 }).max(1.0);
-            let avail_h = if vid_fs {
-                (vh - 68.0).max(1.0)
+            // Trừ thanh điều khiển + khe nhỏ để thanh nằm sát filmstrip, nhường phần lớn
+            // chiều cao cho khung video; video cũng hỗ trợ zoom/pan như ảnh.
+            let ctrl_h_est = 46.0_f32;
+            let gap_est = 8.0_f32;
+            let fit_base_h = if vid_fs {
+                (vh - ctrl_h_est - gap_est - 18.0).max(1.0)
             } else {
-                (vh - top_bar_h - strip_h - 76.0).max(1.0)
+                (vh - top_bar_h - strip_h - ctrl_h_est - gap_est - 14.0).max(1.0)
             };
-            // Tính khung hình vừa khít tỷ lệ thật của video để phóng to tối đa theo màn xem
-            // (cả video ngang 16:9 lẫn video dọc 9:16), không bó hẹp 1080×680 như trước.
-            let (vid_w, vid_h) = if snap.width > 0 && snap.height > 0 {
+            let (vid_base_w, vid_base_h) = if snap.width > 0 && snap.height > 0 {
                 let fw = snap.width as f32;
                 let fh = snap.height as f32;
-                let scale = (avail_w / fw).min(avail_h / fh);
+                let scale = (avail_w / fw).min(fit_base_h / fh);
                 (
                     (fw * scale).round().max(220.0).min(avail_w),
-                    (fh * scale).round().max(220.0).min(avail_h),
+                    (fh * scale).round().max(220.0).min(fit_base_h).max(160.0),
                 )
             } else {
-                (avail_w, avail_h)
+                (avail_w, fit_base_h)
             };
+            let vid_w = (vid_base_w * zoom_val as f32).max(1.0);
+            let vid_h = (vid_base_h * zoom_val as f32).max(1.0);
             let progress = if snap.duration > 0.0 {
                 (snap.position / snap.duration).clamp(0.0, 1.0) as f32
             } else {
@@ -1190,12 +1197,15 @@ impl Render for LightboxView {
             let total_dur = snap.duration;
 
             let display_frame = snap.frame.or(poster_img);
-            let vid_radius = if vid_fs { 0.0 } else { 12.0 };
+            let vid_radius = if vid_fs || zoom_val > 1.01 { 0.0 } else { 12.0 };
             let mut canvas = div()
                 .id("lb-video-canvas")
                 .relative()
+                .left(px(pan_x as f32))
+                .top(px(pan_y as f32))
                 .w(px(vid_w))
                 .h(px(vid_h))
+                .flex_shrink_0()
                 .rounded(px(vid_radius))
                 .overflow_hidden()
                 .bg(hex(0x06090f))
@@ -1205,7 +1215,6 @@ impl Render for LightboxView {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     view_toggle.update(cx, |this, cx| {
@@ -1646,15 +1655,39 @@ impl Render for LightboxView {
 
             div()
                 .id("lb-video-stage")
+                .w_full()
+                .h(px(stage_h))
                 .flex()
                 .flex_col()
                 .items_center()
-                .justify_center()
-                .gap(px(10.0))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .child(canvas)
-                .child(ctrl_bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .min_h(px(0.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .child(canvas),
+                )
+                .when(!zoomed || show_bottom, |el| {
+                    el.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .pt(px(4.0))
+                            .pb(px(if zoomed && !vid_fs {
+                                strip_h + 8.0
+                            } else {
+                                8.0
+                            }))
+                            .child(ctrl_bar),
+                    )
+                })
                 .into_any_element()
         } else {
             // Tải bản gốc 100% độ phân giải (`width = 0` → bucket `#orig`, KHÔNG downscale).
@@ -1834,9 +1867,6 @@ impl Render for LightboxView {
                 });
             })
             .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _window, cx| {
-                if is_video {
-                    return;
-                }
                 cx.stop_propagation();
                 let dy = match ev.delta {
                     ScrollDelta::Lines(p) => p.y as f64,
@@ -1864,9 +1894,6 @@ impl Render for LightboxView {
                     } else {
                         None
                     };
-                    if is_video {
-                        return;
-                    }
                     if ev.click_count >= 2 {
                         this.backdrop_down_pos = None;
                         if this.zoom > 1.05 {
@@ -2135,7 +2162,7 @@ impl Render for LightboxView {
         let bottom_stack_h = if vid_fs {
             0.0
         } else {
-            (if sender_meta.is_some() { 50.0 } else { 0.0 }) + strip_h
+            (if sender_meta.is_some() && !is_video { 50.0 } else { 0.0 }) + strip_h
         };
 
         if !vid_fs {
@@ -2451,8 +2478,9 @@ impl Render for LightboxView {
             }
         }
 
-        // Hàng người gửi + chú thích dưới sân khấu (ẩn khi zoom trừ lúc hover mép dưới).
-        let sender_row: Option<AnyElement> = if !show_bottom {
+        // Hàng người gửi + chú thích dưới sân khấu (ẩn khi zoom trừ lúc hover mép dưới;
+        // video không có hàng này để thanh điều khiển nằm sát filmstrip, video to hơn).
+        let sender_row: Option<AnyElement> = if !show_bottom || is_video {
             None
         } else {
             sender_meta.as_ref().map(|(avatar, name, timelabel, caption)| {
