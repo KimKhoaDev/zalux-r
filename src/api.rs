@@ -5545,6 +5545,7 @@ pub async fn group_link(gid: &str, action: &str) -> Result<String, String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GroupLinkInfo {
     pub group_id: String,
+    pub global_id: String,
     pub name: String,
     pub desc: String,
     pub avatar: String,
@@ -5555,12 +5556,23 @@ pub struct GroupLinkInfo {
 fn parse_group_link_info(v: &Value) -> GroupLinkInfo {
     GroupLinkInfo {
         group_id: str_of(v, "groupId"),
+        global_id: str_of(v, "globalId"),
         name: str_of(v, "name"),
         desc: str_of(v, "desc"),
         avatar: str_of(v, "avt"),
         full_avatar: str_of(v, "fullAvt"),
         total_member: num_of(v, "totalMember"),
     }
+}
+
+/// Giải mã một globalId 32 ký tự sang uid số (rỗng nếu không giải được).
+pub async fn decrypt_global_id(gid: &str) -> String {
+    core()
+        .decrypt_global_ids(&[gid.to_string()])
+        .await
+        .get(gid)
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub async fn group_link_info(link: &str) -> Result<GroupLinkInfo, String> {

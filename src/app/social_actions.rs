@@ -1703,11 +1703,13 @@ pub fn join_group_link_now(store: Entity<AppStore>, cx: &mut App) {
             Ok(Err(e)) => (-1, Some(e)),
             Err(e) => (-1, Some(e.to_string())),
         };
-        let gid = store
+        let (gid, global_id) = store
             .read_with(cx, |s, _| {
-                s.group_link_preview
-                    .as_ref()
-                    .and_then(|st| st.info.as_ref().map(|i| i.group_id.clone()))
+                s.group_link_preview.as_ref().and_then(|st| {
+                    st.info
+                        .as_ref()
+                        .map(|i| (i.group_id.clone(), i.global_id.clone()))
+                })
             })
             .unwrap_or_default();
         store.update(cx, |s, cx| {
@@ -1734,16 +1736,39 @@ pub fn join_group_link_now(store: Entity<AppStore>, cx: &mut App) {
                     cx.notify();
                 });
                 crate::app::chat_actions::load_threads_async(store.clone(), cx).await;
-                let exists = store.read_with(cx, |s, _| {
-                    s.logged_in
-                        && s.session_gen == sess_gen
-                        && !gid.is_empty()
-                        && s.threads.iter().any(|t| t.id == gid)
-                });
-                if exists {
-                    let gid_open = gid.clone();
+                let thread_exists = |want: &str, store: &Entity<AppStore>, cx: &AsyncApp| {
+                    !want.is_empty()
+                        && store.read_with(cx, |s, _| {
+                            s.logged_in
+                                && s.session_gen == sess_gen
+                                && s.threads.iter().any(|t| t.id == want)
+                        })
+                };
+                let mut open_gid = gid.clone();
+                if !thread_exists(&open_gid, &store, cx) {
+                    // groupId từ link có thể ở dạng globalId 32 ký tự trong khi thread
+                    // trong danh sách dùng uid số — giải mã rồi mới tìm để tự mở nhóm.
+                    let probe = if open_gid.is_empty() {
+                        global_id.clone()
+                    } else {
+                        open_gid.clone()
+                    };
+                    let looks_global = probe.len() == 32
+                        && probe
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+                    if looks_global {
+                        let dec = spawn_bg(async move { api::decrypt_global_id(&probe).await }).await;
+                        if let Ok(uid) = dec {
+                            if !uid.is_empty() {
+                                open_gid = uid;
+                            }
+                        }
+                    }
+                }
+                if thread_exists(&open_gid, &store, cx) {
                     cx.update(|cx| {
-                        crate::app::chat_actions::select_thread(store.clone(), gid_open, cx);
+                        crate::app::chat_actions::select_thread(store.clone(), open_gid, cx);
                     });
                 }
             }
