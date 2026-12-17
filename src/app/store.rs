@@ -209,6 +209,8 @@ pub struct AppStore {
     pub pending_own_reacts: Vec<(String, String, i64)>,
     pub react_detail: Option<usize>,
     pub msg_detail: Option<MsgDetailState>,
+    /// Các hội thoại đã đóng banner nhắc tin mã hoá đầu cuối trong phiên này (#105).
+    pub e2ee_banner_dismissed: HashSet<String>,
     pub flash_ts: i64,
     pub shell_settings: ShellSettings,
 
@@ -476,6 +478,7 @@ impl AppStore {
             pending_own_reacts: Vec::new(),
             react_detail: None,
             msg_detail: None,
+            e2ee_banner_dismissed: HashSet::new(),
             flash_ts: 0,
             shell_settings: settings.clone(),
             me: api::MeProfile::default(),
