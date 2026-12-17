@@ -7494,7 +7494,7 @@ fn estimate_plain_line_px(line: &str, font_px: f32, max_inner_w: f32) -> f32 {
 
 thread_local! {
     /// (char, family, bold, size) -> shaped width; bounded by distinct chars.
-    static CHAR_W: std::cell::RefCell<std::collections::HashMap<(char, &'static str, bool, u32), f32>> =
+    static CHAR_W: std::cell::RefCell<std::collections::HashMap<(char, gpui::SharedString, bool, u32), f32>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -7503,7 +7503,7 @@ thread_local! {
 fn measure_plain_line_px(line: &str, font_px: f32, max_inner_w: f32, bold: bool, cx: &App) -> f32 {
     let family = crate::ui::theme::current_ui_font_family();
     let ts = cx.text_system();
-    let mut font = gpui::font(family);
+    let mut font = gpui::font(family.clone());
     if bold {
         font = font.bold();
     }
@@ -7513,7 +7513,7 @@ fn measure_plain_line_px(line: &str, font_px: f32, max_inner_w: f32, bold: bool,
         let mut m = m.borrow_mut();
         line.chars()
             .map(|ch| {
-                *m.entry((ch, family, bold, font_px.to_bits()))
+                *m.entry((ch, family.clone(), bold, font_px.to_bits()))
                     .or_insert_with(|| ts.layout_width(font_id, size, ch).into())
             })
             .sum()
