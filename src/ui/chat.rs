@@ -463,6 +463,19 @@ impl ChatPaneView {
             None
         };
 
+        // 3b. Banner mảnh khi hội thoại chứa tin mã hoá đầu cuối chưa đọc được (#105),
+        // đóng được theo từng hội thoại trong phiên hiện tại.
+        let e2ee_banner = {
+            let s = self.store.read(cx);
+            if s.e2ee_banner_dismissed.contains(&tid) {
+                None
+            } else if s.messages.iter().any(crate::api::is_e2ee_message) {
+                Some(self.render_e2ee_banner(&tid, lang, pal, cx))
+            } else {
+                None
+            }
+        };
+
         // 4. Thanh tin ghim (1 dòng gọn + dropdown nổi phủ trên stream_stage, KHÔNG đẩy khung chat)
         let (pinned_bar, pinned_dropdown) = if !pinned.is_empty() && !pinned_hidden {
             let (bar, drop) = self.render_pinned_bar(&pinned, pinned_index, lang, pal, cx);
@@ -1150,6 +1163,7 @@ impl ChatPaneView {
             })
             .child(header)
             .when_some(search_bar, |el, bar| el.child(bar))
+            .when_some(e2ee_banner, |el, bar| el.child(bar))
             .child(chat_canvas);
 
         if chat_menu_open {
@@ -1520,6 +1534,55 @@ impl ChatPaneView {
     // -----------------------------------------------------------------------
     // Thanh tìm kiếm trong hội thoại
     // -----------------------------------------------------------------------
+
+    fn render_e2ee_banner(
+        &self,
+        tid: &str,
+        lang: Lang,
+        pal: Palette,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let st_close = self.store.clone();
+        let tid_close = tid.to_string();
+        div()
+            .id("e2ee-banner")
+            .w_full()
+            .px(px(12.0))
+            .py(px(6.0))
+            .bg(pal.surface2)
+            .border_b_1()
+            .border_color(pal.border)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(icon(IconKind::Lock, 13.0, pal.muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(12.0))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Hội thoại có tin nhắn mã hoá đầu cuối — Zalux chưa giữ khóa giải mã, hãy xem nội dung trên điện thoại",
+                        "This conversation has end-to-end encrypted messages — Zalux cannot decrypt them; view on your phone",
+                    )),
+            )
+            .child(
+                div()
+                    .id("e2ee-banner-close")
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        st_close.update(cx, |s, cx| {
+                            s.e2ee_banner_dismissed.insert(tid_close.clone());
+                            cx.notify();
+                        });
+                    })
+                    .child(icon(IconKind::Close, 14.0, pal.muted)),
+            )
+            .into_any_element()
+    }
 
     fn render_search_bar(&mut self, lang: Lang, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let (q, hits, idx) = {
