@@ -539,7 +539,65 @@ fn show(req: &NotificationRequest) {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(target_os = "macos")]
+fn show(req: &NotificationRequest) {
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
+        UNNotificationSound, UNTimeIntervalNotificationTrigger, UNUserNotificationCenter,
+    };
+    use std::sync::OnceLock;
+    use tracing::debug;
+
+    static AUTH_REQUESTED: OnceLock<()> = OnceLock::new();
+    let center = unsafe { UNUserNotificationCenter::current() };
+
+    // Xin quyền thông báo đúng một lần ở lần bắn đầu tiên: hệ thống sẽ hiện hộp hỏi quyền
+    // và Zalux xuất hiện trong Settings > Notifications như mọi app khác (#99). Trước đây
+    // đường fallback dựa vào notify-rust không đăng ký với Notification Center nên không
+    // có banner, không có quyền, không có lối tắt nào cho người dùng cấu hình.
+    if AUTH_REQUESTED.get().is_none() {
+        let _ = AUTH_REQUESTED.set(());
+        let handler = block2::RcBlock::new(|granted: Bool, error: *mut NSError| {
+            if granted.as_bool() {
+                debug!("[shell] macOS notification authorization granted");
+            } else if !error.is_null() {
+                debug!("[shell] macOS notification authorization denied: {error:?}");
+            }
+        });
+        unsafe {
+            center.requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert
+                    | UNAuthorizationOptions::Sound
+                    | UNAuthorizationOptions::Badge,
+                Some(&handler),
+            );
+        }
+    }
+
+    let content = unsafe { UNMutableNotificationContent::new() };
+    unsafe {
+        content.setTitle(&NSString::from_str(&req.title));
+        content.setBody(&NSString::from_str(&req.body));
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
+
+    let trigger = unsafe { UNTimeIntervalNotificationTrigger::new_withTimeInterval_repeats(1.0, false) };
+    let identifier = format!("zalux:{}:{}", req.thread_id, req.dbus_id);
+    let request = unsafe {
+        UNNotificationRequest::new_withIdentifier_content_trigger(
+            &NSString::from_str(&identifier),
+            &content,
+            trigger.as_deref(),
+        )
+    };
+    unsafe {
+        center.addNotificationRequest_withCompletionHandler(&request, None);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn show(req: &NotificationRequest) {
     let _ = notify_rust::Notification::new()
         .appname("Zalux")
