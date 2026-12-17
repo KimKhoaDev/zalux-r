@@ -901,7 +901,12 @@ impl RootShell {
             return;
         }
 
-        if ctrl_or_cmd && !shift && key.eq_ignore_ascii_case("q") {
+        let quit_modifier = if cfg!(target_os = "macos") {
+            event.keystroke.modifiers.control
+        } else {
+            ctrl_or_cmd
+        };
+        if quit_modifier && !shift && key.eq_ignore_ascii_case("q") {
             self.store.update(cx, |_, cx| {
                 cx.emit(AppEvent::QuitApp);
             });
