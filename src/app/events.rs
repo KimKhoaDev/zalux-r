@@ -2359,6 +2359,11 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         s.hovered_msg_idx = None;
                         s.msg_menu = None;
                         s.react_for = None;
+                        if let Some(cur) = s.lightbox.as_ref().and_then(|lb| lb.current()) {
+                            if gone.contains(&cur.msg_id) || gone.contains(&cur.cli_id) {
+                                s.lightbox = None;
+                            }
+                        }
                         s.bump_messages_rev();
                         if !s.has_newer {
                             let tail_start = s

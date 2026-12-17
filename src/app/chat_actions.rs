@@ -1440,6 +1440,12 @@ fn remove_deleted_from_store(
         s.hovered_msg_idx = None;
         s.msg_menu = None;
         s.react_for = None;
+        // Đang xem đúng tin vừa xoá trong lightbox -> đóng thay vì giữ bản sao cũ.
+        if let Some(cur) = s.lightbox.as_ref().and_then(|lb| lb.current()) {
+            if gone_ids.contains(&cur.msg_id) || gone_cli_ids.contains(&cur.cli_id) {
+                s.lightbox = None;
+            }
+        }
     }
 }
 
