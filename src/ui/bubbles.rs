@@ -1474,8 +1474,8 @@ fn responsive_bubble_max_w(chat_w: f32, mine: bool) -> f32 {
     // Rail liên quan trong lightbox: chat_w là bề rộng nội dung rail; chừa đủ
     // chỗ cho padding hàng + avatar người gửi để bong bóng không tràn mép phải.
     if BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some() {
-        // Chừa padding hàng + avatar + slot nút Reply gọn (26px) bên cạnh bubble.
-        let reserve = if mine { 52.0 } else { 90.0 };
+        // Chừa padding hàng + avatar (tin đến) + slot hành động gọn (Reply + cảm xúc) cạnh bubble.
+        let reserve = if mine { 96.0 } else { 134.0 };
         return (chat_w - reserve).clamp(120.0, 540.0);
     }
     if chat_w < 560.0 {
@@ -1544,7 +1544,11 @@ pub fn clear_msg_hover(store: &Entity<AppStore>, cx: &mut App) {
 fn set_msg_hover(store: &Entity<AppStore>, msg_idx: usize, hovered: bool, cx: &mut App) {
     if hovered {
         let need_notify = store.update(cx, |s, cx| {
-            if s.lightbox.is_some() || s.settings_open || s.sticker_open {
+            // Cửa sổ lightbox riêng vẫn cho hover bong bóng trong panel phản hồi như chat chính.
+            if (s.lightbox.is_some() && !s.lightbox_in_window)
+                || s.settings_open
+                || s.sticker_open
+            {
                 if s.hovered_msg_idx.take().is_some() {
                     cx.notify();
                 }
@@ -2195,7 +2199,7 @@ pub fn render_message_row(
             };
             let rail_compact = BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some();
             let hover_toolbar_w = if rail_compact {
-                26.0
+                60.0
             } else if album_count > 1 {
                 if is_narrow_chat { 122.0 } else { 138.0 }
             } else if is_narrow_chat {
@@ -2206,37 +2210,90 @@ pub fn render_message_row(
             let hover_toolbar = if rail_compact {
                 if can_show_toolbar && is_row_hovered {
                     let st_r = store.clone();
+                    let st_rx = store.clone();
+                    let st_hov_c = store.clone();
                     let reply_m = msg.clone();
+                    let midx = msg_idx;
                     Some(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
-                                "rail-quick-reply-{idx}"
+                                "rail-hover-{idx}"
                             ))))
-                            .size(px(26.0))
-                            .rounded_full()
-                            .bg(hexa(0xffffff, 0.10))
-                            .border_1()
-                            .border_color(hexa(0xffffff, 0.16))
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap(px(2.0))
+                            .px(px(3.0))
+                            .py(px(2.0))
+                            .rounded(px(9.0))
+                            .bg(pal.surface2)
+                            .border_1()
+                            .border_color(pal.border)
+                            .shadow_sm()
                             .flex_shrink_0()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(hexa(0xffffff, 0.22)))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(t(lang, "Trả lời", "Reply")).build(window, cx)
+                            .on_hover(move |hovered, _, cx| {
+                                if *hovered {
+                                    set_msg_hover(&st_hov_c, midx, true, cx);
+                                }
                             })
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                st_r.update(cx, |s, cx| {
-                                    s.reply_to = Some(reply_m.clone());
-                                    cx.notify();
-                                });
-                            })
-                            .child(icon(IconKind::Reply, 13.0, pal.text2))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "rail-quick-reply-{idx}"
+                                    ))))
+                                    .size(px(26.0))
+                                    .rounded(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(pal.surface3))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(t(lang, "Trả lời", "Reply")).build(window, cx)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        st_r.update(cx, |s, cx| {
+                                            s.reply_to = Some(reply_m.clone());
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(icon(IconKind::Reply, 13.0, pal.muted)),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(SharedString::from(format!(
+                                        "rail-quick-react-{idx}"
+                                    ))))
+                                    .size(px(26.0))
+                                    .rounded(px(6.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(pal.surface3))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(t(lang, "Thả cảm xúc", "Add reaction"))
+                                            .build(window, cx)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
+                                        cx.stop_propagation();
+                                        let x = logical(ev.position.x) as f64;
+                                        let y = logical(ev.position.y) as f64;
+                                        st_rx.update(cx, |s, cx| {
+                                            s.close_popovers();
+                                            s.react_at = (x, y);
+                                            s.react_for = Some(midx);
+                                            s.react_more_open = false;
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(icon(IconKind::Smile, 13.0, pal.muted)),
+                            )
                             .into_any_element(),
                     )
                 } else {
@@ -2417,7 +2474,8 @@ pub fn render_message_row(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
                                 let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
-                                let clipped = logical(bounds.bottom()) + 10.0 > top_y;
+                                let clipped = !rail_compact
+                                    && logical(bounds.bottom()) + 10.0 > top_y;
                                 let prev = HOVER_RX_CLIPPED.with(|c| c.get());
                                 if prev != Some((msg_idx, clipped)) {
                                     HOVER_RX_CLIPPED.with(|c| c.set(Some((msg_idx, clipped))));
@@ -2569,9 +2627,11 @@ pub fn render_message_row(
                     set_msg_hover(&st_row_hov, msg_idx, *hovered, cx);
                 })
                 .on_mouse_move(move |ev, _, cx| {
-                    let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
-                    if logical(ev.position.y) >= top_y - 2.0 {
-                        return;
+                    if !rail_compact {
+                        let top_y = CHAT_COMPOSER_TOP_Y.with(|c| c.get());
+                        if logical(ev.position.y) >= top_y - 2.0 {
+                            return;
+                        }
                     }
                     if st_row_mm.read(cx).hovered_msg_idx != Some(msg_idx) {
                         set_msg_hover(&st_row_mm, msg_idx, true, cx);

@@ -2733,7 +2733,7 @@ impl Render for LightboxView {
                     .flex_col()
                     .gap(px(2.0))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                crate::ui::bubbles::set_bubble_pane_width_override(Some(340.0));
+                crate::ui::bubbles::set_bubble_pane_width_override(Some(360.0));
                 crate::ui::bubbles::set_bubble_quote_image_target(&item.msg_id, &item.cli_id);
                 let is_group = {
                     let s = self.store.read(cx);
