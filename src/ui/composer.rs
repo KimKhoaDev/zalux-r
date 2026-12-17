@@ -1477,10 +1477,7 @@ impl ComposerView {
                     .hover(move |s| s.bg(pal.surface3))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.store.update(cx, |s, cx| {
-                            s.reply_to = None;
-                            cx.notify();
-                        });
+                        chat_actions::clear_reply_and_draft(this.store.clone(), cx);
                         this.focus_draft(window, cx);
                     }))
                     .child(icon(IconKind::Close, 14.0, pal.muted)),

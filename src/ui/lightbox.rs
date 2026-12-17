@@ -159,6 +159,7 @@ impl LightboxView {
             let open = store.read(cx).lightbox.is_some();
             if !open {
                 let was = this.was_open;
+                let had_reply = this.reply_open || this.reply_target.is_some();
                 this.was_open = false;
                 this.zoom = 1.0;
                 this.pan_x = 0.0;
@@ -171,6 +172,9 @@ impl LightboxView {
                 this.reply_open = false;
                 this.reply_target = None;
                 this.reply_seen_key.clear();
+                if had_reply {
+                    chat_actions::clear_reply_and_draft(this.store.clone(), cx);
+                }
                 this.related.clear();
                 this.related_for.clear();
                 this.related_loading = false;
@@ -434,6 +438,9 @@ impl LightboxView {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        let had_reply = self.reply_open
+            || self.reply_target.is_some()
+            || self.store.read(cx).reply_to.is_some();
         self.stop_video();
         self.zoom = 1.0;
         self.pan_x = 0.0;
@@ -442,6 +449,12 @@ impl LightboxView {
         self.was_open = false;
         self.last_slide_key.clear();
         self.cached_matched_msg_idx = None;
+        self.reply_open = false;
+        self.reply_target = None;
+        self.reply_seen_key.clear();
+        if had_reply {
+            chat_actions::clear_reply_and_draft(self.store.clone(), cx);
+        }
         self.store.update(cx, |s, cx| {
             s.close_popovers();
             s.lightbox = None;
@@ -833,14 +846,9 @@ impl Render for LightboxView {
         } else {
             20.0_f32
         };
-        let rail_w = if vid_fs || (self.related.is_empty() && !self.related_loading) {
-            0.0
-        } else {
-            300.0
-        };
-        // Sân khấu tràn màn hình: ảnh fit theo toàn bộ cửa sổ (trừ rail phải khi hiện),
-        // thanh trên/dưới chuyển thành overlay gradient đè lên ảnh thay vì chiếm chiều cao.
-        let stage_w = if vid_fs { vw } else { (vw - rail_w).max(240.0) };
+        // Sân khấu luôn tràn toàn bộ cửa sổ; rail phản hồi liên quan là overlay trong
+        // suốt bên phải, không trừ chiều rộng nên ảnh và nút điều hướng không bị co/lệch.
+        let stage_w = vw;
         let stage_h = vh;
         // Khi đang zoom/pan, chrome (thanh trên/dock/thanh chuyển ảnh) mờ xuống để
         // khỏi che ảnh; hover vào chrome thì rõ lại.
@@ -1829,7 +1837,7 @@ impl Render for LightboxView {
                 if left {
                     bar = bar.left_0();
                 } else {
-                    bar = bar.right(px(rail_w));
+                    bar = bar.right_0();
                 }
                 for (w, a) in [(52.0_f32, 0.10_f32), (38.0, 0.09), (26.0, 0.07), (14.0, 0.06)] {
                     let mut strip = div()
@@ -2085,17 +2093,26 @@ impl Render for LightboxView {
                                     cx.stop_propagation();
                                     let m = reply_msg.clone();
                                     let key = reply_key.clone();
-                                    st_reply_dock.update(cx, |s, cx| {
+                                    let turned_off = st_reply_dock.update(cx, |s, cx| {
                                         let cur_key = s.reply_to.as_ref().map(|x| {
                                             format!("{}:{}:{}", x.id, x.cli_id, x.ts)
                                         });
                                         if cur_key.as_deref() == Some(key.as_str()) {
                                             s.reply_to = None;
+                                            cx.notify();
+                                            true
                                         } else {
                                             s.reply_to = Some(m);
+                                            cx.notify();
+                                            false
                                         }
-                                        cx.notify();
                                     });
+                                    if turned_off {
+                                        chat_actions::clear_reply_and_draft(
+                                            st_reply_dock.clone(),
+                                            cx,
+                                        );
+                                    }
                                 })
                                 .child(icon(IconKind::Reply, 14.5, hex(0xe2e8f0))),
                         );
@@ -2108,7 +2125,7 @@ impl Render for LightboxView {
                         div()
                             .id("lb-react-wrap")
                             .absolute()
-                            .right(px(20.0 + rail_w))
+                            .right(px(20.0))
                             .bottom(px(bottom_stack_h + 14.0))
                             .opacity(chrome_op)
                             .on_hover(cx.listener(|this, hovered, _, cx| {
@@ -2380,17 +2397,19 @@ impl Render for LightboxView {
                         .child(t(lang, "Đang tải phản hồi liên quan…", "Loading related replies…")),
                 );
             }
+            let rail_h = (vh - 56.0 - bottom_stack_h.min((vh - 120.0).max(0.0))).max(140.0);
             Some(
                 div()
                     .id("lb-related-rail")
                     .absolute()
-                    .top_0()
-                    .right_0()
-                    .bottom_0()
+                    .top(px(56.0))
+                    .right(px(52.0))
+                    .h(px(rail_h))
                     .w(px(300.0))
+                    .rounded(px(12.0))
                     .flex_shrink_0()
-                    .bg(hexa(0x000000, 0.55))
-                    .border_l_1()
+                    .bg(hexa(0x05070c, 0.42))
+                    .border_1()
                     .border_color(hexa(0xffffff, 0.08))
                     .flex()
                     .flex_col()
@@ -2643,7 +2662,7 @@ impl Render for LightboxView {
             .absolute()
             .bottom_0()
             .left_0()
-            .right(px(rail_w))
+            .right_0()
             .flex()
             .flex_col()
             .when_some(sender_row, |el, r| el.child(r))
