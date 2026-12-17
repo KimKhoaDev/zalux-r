@@ -2034,7 +2034,9 @@ impl ChatPaneView {
             let mut drop = div()
                 .id("pinned-expanded-list")
                 .absolute()
-                .top(px(4.0))
+                // Thanh ghim là lớp phủ nổi trên mép trên khung nền nên dropdown bắt đầu
+                // ngay dưới thanh ghim thay vì bị thanh phủ mất hàng đầu.
+                .top(px(48.0))
                 .left(px(12.0))
                 .right(px(12.0))
                 .occlude()
