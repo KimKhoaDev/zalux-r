@@ -6703,6 +6703,64 @@ impl AppCore {
         Ok(link)
     }
 
+    /// Xem trước thông tin nhóm từ link mời công khai (`GET /api/group/link/ginfo`):
+    /// tên/mô tả/avatar/số thành viên theo link `zalo.me/g/...` (#122).
+    pub async fn group_link_info(&self, link: &str) -> Result<Value, String> {
+        let link = link.trim();
+        if link.is_empty() {
+            return Err("Thiếu link nhóm".into());
+        }
+        let parts = self.session_parts()?;
+        let mut ctx: Context = parts.ctx;
+        ctx.api_type = PC_API_TYPE;
+        ctx.api_version = PC_API_VERSION;
+        let host = zalo_core::api::resolve_host(&self.service_map_value(), &["group"])
+            .unwrap_or_else(|| "https://tt-group-wpa.chat.zalo.me".to_string());
+        let raw = zalo_core::api::pc_get_with_cookies(
+            &ctx,
+            &parts.secret,
+            &host,
+            "/api/group/link/ginfo",
+            &json!({
+                "link": link,
+                "avatar_size": 120,
+                "member_avatar_size": 120,
+                "mpage": 1,
+            }),
+            Some(&parts.cookies),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        check_zalo_ec(&raw, "Xem thông tin nhóm từ link")?;
+        Ok(raw.get("data").cloned().unwrap_or(raw))
+    }
+
+    /// Tham gia nhóm qua link mời (`GET /api/group/link/join`, #122).
+    /// Trả nguyên response để tầng UI dịch `error_code`
+    /// (240 = nhóm bật phê duyệt thành viên, 178 = đã là thành viên).
+    pub async fn join_group_by_link(&self, link: &str) -> Result<Value, String> {
+        let link = link.trim();
+        if link.is_empty() {
+            return Err("Thiếu link nhóm".into());
+        }
+        let parts = self.session_parts()?;
+        let mut ctx: Context = parts.ctx;
+        ctx.api_type = PC_API_TYPE;
+        ctx.api_version = PC_API_VERSION;
+        let host = zalo_core::api::resolve_host(&self.service_map_value(), &["group"])
+            .unwrap_or_else(|| "https://tt-group-wpa.chat.zalo.me".to_string());
+        zalo_core::api::pc_get_with_cookies(
+            &ctx,
+            &parts.secret,
+            &host,
+            "/api/group/link/join",
+            &json!({ "link": link, "clientLang": "vi" }),
+            Some(&parts.cookies),
+        )
+        .await
+        .map_err(|e| e.to_string())
+    }
+
     /// Cập nhật cài đặt nhóm (`GET /api/group/setting/update`, và `/api/group/link/{new|disable}`
     /// nếu có `enableLink` trong `patch`). Tự nạp cấu hình hiện tại qua `group_info` khi `patch`
     /// chỉ đổi 1-vài cờ để không ghi đè các cài đặt còn lại của nhóm.
