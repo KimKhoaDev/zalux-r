@@ -1471,6 +1471,12 @@ fn chat_pane_width(store: &Entity<AppStore>, window: &Window, cx: &App) -> f32 {
 /// Luôn chừa đủ khoảng sát cạnh bong bóng cho thanh hành động nhanh (`[↩ ↪ ☺ ⋯]`)
 /// để nút thao tác luôn gắn liền ngay cạnh trái (tin gửi) hoặc cạnh phải (tin đến) ở mọi kích thước.
 fn responsive_bubble_max_w(chat_w: f32, mine: bool) -> f32 {
+    // Rail liên quan trong lightbox: chat_w là bề rộng nội dung rail; chừa đủ
+    // chỗ cho padding hàng + avatar người gửi để bong bóng không tràn mép phải.
+    if BUBBLE_PANE_W_OVERRIDE.with(|c| c.get()).is_some() {
+        let reserve = if mine { 44.0 } else { 82.0 };
+        return (chat_w - reserve).clamp(120.0, 540.0);
+    }
     if chat_w < 560.0 {
         let reserve = if mine { 128.0 } else { 166.0 };
         (chat_w - reserve).clamp(168.0, 540.0)
@@ -1486,6 +1492,9 @@ thread_local! {
     /// Override bề rộng khung chat tạm thời khi render bong bóng ngoài luồng chat
     /// chính (rail liên quan trong cửa sổ lightbox) — đặt trước, xoá ngay sau khi dựng.
     static BUBBLE_PANE_W_OVERRIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    /// Ẩn khối quote trong bong bóng khi render ở rail "Phản hồi liên quan" của lightbox
+    /// (mọi tin trong rail đều là trả lời ảnh đang xem nên quote gây trùng lặp/rối).
+    static BUBBLE_HIDE_QUOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mép trên (tọa độ Y cửa sổ) của khung Composer để không vẽ đè nút thả cảm xúc `rx-defer`
     /// lên trên chatbox khi bong bóng tin nhắn bị cuộn chìm một phần phía sau chatbox.
     static CHAT_COMPOSER_TOP_Y: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
@@ -1496,6 +1505,11 @@ thread_local! {
 /// Đặt bề rộng khung bong bóng tạm thời (xem [`BUBBLE_PANE_W_OVERRIDE`]); phải xoá bằng `None` ngay sau khi dựng xong.
 pub fn set_bubble_pane_width_override(w: Option<f32>) {
     BUBBLE_PANE_W_OVERRIDE.with(|c| c.set(w));
+}
+
+/// Ẩn/hiện khối quote khi render bong bóng (dùng cho rail phản hồi liên quan).
+pub fn set_bubble_hide_quote(hide: bool) {
+    BUBBLE_HIDE_QUOTE.with(|c| c.set(hide));
 }
 
 pub fn set_chat_composer_top_y(y: f32) {
@@ -1822,7 +1836,10 @@ pub fn render_message_row(
                     .is_some_and(|a| matches!(a.kind.as_str(), "image" | "gif" | "video"));
             let is_flashing = flash_ts > 0 && msg.ts == flash_ts;
 
-            let quote = if is_recalled || is_sticker_row {
+            let quote = if is_recalled
+                || is_sticker_row
+                || BUBBLE_HIDE_QUOTE.with(|c| c.get())
+            {
                 None
             } else {
                 quote_of(&msg)
