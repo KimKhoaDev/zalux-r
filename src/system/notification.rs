@@ -540,7 +540,7 @@ fn show(req: &NotificationRequest) {
 }
 
 #[cfg(target_os = "macos")]
-fn show(req: &NotificationRequest) {
+fn show_macos_un(title: &str, body: &str, identifier: &str, with_sound: bool, immediate: bool) {
     use objc2::runtime::Bool;
     use objc2_foundation::{NSError, NSString};
     use objc2_user_notifications::{
@@ -575,19 +575,39 @@ fn show(req: &NotificationRequest) {
     }
 
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(&req.title));
-    content.setBody(&NSString::from_str(&req.body));
-    content.setSound(Some(&UNNotificationSound::defaultSound()));
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(body));
+    if with_sound {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
 
-    let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(1.0, false);
-    let identifier = format!("zalux:{}:{}", req.thread_id, req.dbus_id);
+    // Thông báo tin nhắn giữ độ trễ 1s như trước; cuộc gọi đến bắn tức thì (trigger None).
+    let trigger = if immediate {
+        None
+    } else {
+        Some(UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(1.0, false))
+    };
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(&identifier),
+        &NSString::from_str(identifier),
         &content,
-        Some(&trigger),
+        trigger.as_deref().map(|v| &**v),
     );
     center.addNotificationRequest_withCompletionHandler(&request, None);
 }
+
+#[cfg(target_os = "macos")]
+fn show(req: &NotificationRequest) {
+    show_macos_un(
+        &req.title,
+        &req.body,
+        &format!("zalux:{}:{}", req.thread_id, req.dbus_id),
+        true,
+        false,
+    );
+}
+
+#[cfg(target_os = "macos")]
+static LAST_INCOMING_CALL_NOTIF_ID: Mutex<Option<String>> = Mutex::new(None);
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn show(req: &NotificationRequest) {
@@ -676,7 +696,75 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
             }
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS: đi qua UNUserNotificationCenter như thông báo tin nhắn. Đường cũ dùng
+        // notify-rust (legacy) bị usernoted từ chối và gây cảnh báo trộn modern/legacy
+        // client, nên cuộc gọi đến cũng không hiện được (#99).
+        let identifier = format!("zalux:call:{call_id}");
+        if let Ok(mut g) = LAST_INCOMING_CALL_NOTIF_ID.lock() {
+            *g = Some(identifier.clone());
+        }
+        std::thread::spawn(move || {
+            let lang = crate::i18n::current();
+            let prefix = if is_group {
+                if video {
+                    crate::i18n::t(lang, "Cuộc gọi video nhóm đến", "Incoming group video call")
+                } else {
+                    crate::i18n::t(lang, "Cuộc gọi nhóm đến", "Incoming group call")
+                }
+            } else if video {
+                crate::i18n::t(lang, "Cuộc gọi video đến", "Incoming video call")
+            } else {
+                crate::i18n::t(lang, "Cuộc gọi thoại đến", "Incoming voice call")
+            };
+            let title = format!("{prefix} · {caller}");
+            let body = crate::i18n::t(
+                lang,
+                "Mở cửa sổ cuộc gọi nổi để nghe máy hoặc từ chối.",
+                "Open the floating call window to answer or decline.",
+            );
+            show_macos_un(&title, &body, &identifier, false, true);
+        });
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::thread::spawn(move || {
+            let lang = crate::i18n::current();
+            let prefix = if is_group {
+                if video {
+                    crate::i18n::t(lang, "Cuộc gọi video nhóm đến", "Incoming group video call")
+                } else {
+                    crate::i18n::t(lang, "Cuộc gọi nhóm đến", "Incoming group call")
+                }
+            } else if video {
+                crate::i18n::t(lang, "Cuộc gọi video đến", "Incoming video call")
+            } else {
+                crate::i18n::t(lang, "Cuộc gọi thoại đến", "Incoming voice call")
+            };
+            let title = format!("{prefix} · {caller}");
+            let body = crate::i18n::t(
+                lang,
+                "Mở cửa sổ cuộc gọi nổi để nghe máy hoặc từ chối.",
+                "Open the floating call window to answer or decline.",
+            );
+            let mut n = notify_rust::Notification::new();
+            n.app_id(WINDOWS_AUMID);
+            n.appname("Zalux").summary(&title).body(body);
+            if let Ok(handle) = n.show() {
+                let _ = handle.wait_for_response(|resp: &notify_rust::NotificationResponse| {
+                    if matches!(
+                        resp,
+                        notify_rust::NotificationResponse::Default
+                            | notify_rust::NotificationResponse::Action(_)
+                    ) {
+                        super::tray::request_show_main();
+                    }
+                });
+            }
+        });
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = call_id;
         std::thread::spawn(move || {
@@ -698,30 +786,11 @@ pub fn notify_incoming_call(call_id: String, caller: String, video: bool, is_gro
                 "Mở cửa sổ cuộc gọi nổi để nghe máy hoặc từ chối.",
                 "Open the floating call window to answer or decline.",
             );
-            let mut n = notify_rust::Notification::new();
-            #[cfg(target_os = "windows")]
-            n.app_id(WINDOWS_AUMID);
-            n.appname("Zalux")
+            let _ = notify_rust::Notification::new()
+                .appname("Zalux")
                 .summary(&title)
-                .body(body);
-            #[cfg(target_os = "windows")]
-            {
-                if let Ok(handle) = n.show() {
-                    let _ = handle.wait_for_response(|resp: &notify_rust::NotificationResponse| {
-                        if matches!(
-                            resp,
-                            notify_rust::NotificationResponse::Default
-                                | notify_rust::NotificationResponse::Action(_)
-                        ) {
-                            super::tray::request_show_main();
-                        }
-                    });
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let _ = n.show();
-            }
+                .body(body)
+                .show();
         });
     }
 }
@@ -742,6 +811,24 @@ pub fn close_incoming_call_notification() {
                 .show()
                 .map(|h| h.close());
         });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let id = LAST_INCOMING_CALL_NOTIF_ID
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(id) = id {
+            std::thread::spawn(move || {
+                use objc2_foundation::{NSArray, NSString};
+                use objc2_user_notifications::UNUserNotificationCenter;
+                let center = UNUserNotificationCenter::currentNotificationCenter();
+                let id_ns = NSString::from_str(&id);
+                let ids = NSArray::from_slice(&[&*id_ns]);
+                center.removeDeliveredNotificationsWithIdentifiers(&ids);
+                center.removePendingNotificationRequestsWithIdentifiers(&ids);
+            });
+        }
     }
 }
 
