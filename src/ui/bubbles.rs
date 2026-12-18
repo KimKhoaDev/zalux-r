@@ -7492,6 +7492,35 @@ fn estimate_plain_line_px(line: &str, font_px: f32, max_inner_w: f32) -> f32 {
     (units * font_px + 20.0).clamp(44.0, cap)
 }
 
+thread_local! {
+    /// (char, family, bold, size) -> shaped width; bounded by distinct chars.
+    static CHAR_W: std::cell::RefCell<std::collections::HashMap<(char, gpui::SharedString, bool, u32), f32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Measure actual glyph widths so selectable TextViews hug their content.
+/// Sums per-character widths (ignores kerning), capped at `max_inner_w`.
+fn measure_plain_line_px(line: &str, font_px: f32, max_inner_w: f32, bold: bool, cx: &App) -> f32 {
+    let family = crate::ui::theme::current_ui_font_family();
+    let ts = cx.text_system();
+    let mut font = gpui::font(family.clone());
+    if bold {
+        font = font.bold();
+    }
+    let font_id = ts.resolve_font(&font);
+    let size = px(font_px);
+    let w: f32 = CHAR_W.with(|m| {
+        let mut m = m.borrow_mut();
+        line.chars()
+            .map(|ch| {
+                *m.entry((ch, family.clone(), bold, font_px.to_bits()))
+                    .or_insert_with(|| ts.layout_width(font_id, size, ch).into())
+            })
+            .sum()
+    });
+    (w + 2.0).clamp(44.0, max_inner_w.clamp(120.0, 514.0))
+}
+
 /// Ước lượng độ rộng sát chữ cho từng inline run (không cộng đệm +20px hay ép sàn 44px
 /// như cả dòng đầy đủ, tránh tạo khoảng trống thừa giữa các đoạn khác màu trên cùng một dòng).
 fn estimate_inline_run_px(text: &str, font_px: f32, max_w: f32) -> f32 {
@@ -7521,7 +7550,7 @@ fn render_selectable_plain_line(
     } else {
         codes.bind(view, store, None, cx)
     };
-    let fit_w = estimate_plain_line_px(line, font_px, max_inner_w);
+    let fit_w = measure_plain_line_px(line, font_px, max_inner_w, false, cx);
     div()
         .w(px(fit_w))
         .max_w_full()
@@ -7863,7 +7892,7 @@ fn render_mention_rich_text(
             .collect();
         let fit_w = display_text
             .split('\n')
-            .map(|line| estimate_plain_line_px(line, font_px, max_inner_w))
+            .map(|line| measure_plain_line_px(line, font_px, max_inner_w, true, cx))
             .fold(44.0f32, f32::max);
         let tv_id = ElementId::Name(SharedString::from(format!("mtn-tv-{msg_idx}-{seed:x}")));
         return div()
