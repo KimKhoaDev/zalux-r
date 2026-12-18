@@ -69,6 +69,7 @@ object CallMediaEngine {
     private var encoderInputSurface: Surface? = null
     private var imageReader: ImageReader? = null
     private var lastCameraFront: Boolean = true
+    private var lastLowBandwidth: Boolean = false
     private var lastPreviewSurface: Surface? = null
 
     @Synchronized
@@ -310,12 +311,13 @@ object CallMediaEngine {
 
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun startCamera(context: Context, previewSurface: Surface?, front: Boolean) {
-        if (cameraRunning.get() && lastCameraFront == front && lastPreviewSurface == previewSurface) {
+    fun startCamera(context: Context, previewSurface: Surface?, front: Boolean, lowBandwidth: Boolean = false) {
+        if (cameraRunning.get() && lastCameraFront == front && lastPreviewSurface == previewSurface && lastLowBandwidth == lowBandwidth) {
             return
         }
         stopCamera()
         lastCameraFront = front
+        lastLowBandwidth = lowBandwidth
         lastPreviewSurface = previewSurface
 
         val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
@@ -340,13 +342,20 @@ object CallMediaEngine {
 
         val supportedYuv = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.YUV_420_888)
-        val chosenSize = supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
-            ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
-            ?: supportedYuv?.firstOrNull { it.width in 320..640 && it.height in 240..480 }
-        val capW = chosenSize?.width ?: 640
-        val capH = chosenSize?.height ?: 480
+        val chosenSize = if (lowBandwidth) {
+            supportedYuv?.firstOrNull { it.width == 320 && it.height == 240 }
+                ?: supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
+                ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
+        } else {
+            supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
+                ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
+                ?: supportedYuv?.firstOrNull { it.width in 320..640 && it.height in 240..480 }
+        }
+        val capW = chosenSize?.width ?: if (lowBandwidth) 320 else 640
+        val capH = chosenSize?.height ?: if (lowBandwidth) 240 else 480
         val encW = if (swapDims) capH else capW
         val encH = if (swapDims) capW else capH
+        val targetBitrate = if (lowBandwidth) 180_000 else 350_000
 
         val ht = HandlerThread("zalux-cam2").apply { start() }
         val h = Handler(ht.looper)
@@ -357,7 +366,7 @@ object CallMediaEngine {
             MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
                 val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 350_000)
+                    setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, 15)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_PRIORITY, 0)

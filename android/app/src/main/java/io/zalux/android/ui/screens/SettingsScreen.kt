@@ -1,15 +1,9 @@
 package io.zalux.android.ui.screens
 
-import android.app.Activity
-import android.content.Intent
-import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,27 +15,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,17 +46,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import io.zalux.android.model.MeProfile
@@ -76,7 +69,17 @@ import io.zalux.android.ui.glass.FastCard
 import io.zalux.android.ui.glass.FastSwitch
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
+import kotlin.math.abs
 
+private enum class SettingsPage(val title: String) {
+    Root("Cài đặt"),
+    Notifications("Thông báo & Âm thanh"),
+    Appearance("Giao diện"),
+    Messaging("Tin nhắn"),
+    Data("Dữ liệu & Cập nhật"),
+}
+
+@Suppress("UNUSED_PARAMETER")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -106,9 +109,12 @@ fun SettingsScreen(
 ) {
     val colors = LocalZaluxColors.current
     val context = LocalContext.current
+    var activePage by remember { mutableStateOf(SettingsPage.Root) }
+    var showSoundDialogIsCall by remember { mutableStateOf<Boolean?>(null) }
 
-    var passwordDialogOpen by remember { mutableStateOf(false) }
-    var restoreDialogOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = activePage != SettingsPage.Root) {
+        activePage = SettingsPage.Root
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -118,545 +124,479 @@ fun SettingsScreen(
             top = topContentPadding,
             bottom = bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "me_card", contentType = "account") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ZaluxAvatar(
-                        name = me.name.ifBlank { "Zalo" },
-                        avatarUrl = me.avatar,
-                        size = if (dp.isWatch) 44.dp else 56.dp,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = me.name.ifBlank { "Tài khoản Zalo" },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
+        if (activePage == SettingsPage.Root) {
+            item(key = "me_card") {
+                FastCard(shape = RoundedRectangle(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZaluxAvatar(
+                            name = me.name.ifBlank { "Zalo" },
+                            avatarUrl = me.avatar,
+                            size = if (dp.isWatch) 40.dp else 50.dp,
                         )
-                        if (me.phone.isNotBlank()) {
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = me.phone,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        if (me.status.isNotBlank()) {
-                            Text(
-                                text = me.status,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
+                                text = me.name.ifBlank { "Tài khoản Zalo" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Encrypted External Vault Section (Outside Android/data)
-        item(key = "vault_storage", contentType = "vault_storage") {
-            SettingsSectionLabel("SAO LƯU VAULT")
-            FastCard(shape = RoundedRectangle(18.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Security, null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Vault mã hoá ngoài Android/data",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-
-                    Text(
-                        text = if (!vaultStatus.hasPermission) {
-                            "Chưa cấp quyền bộ nhớ ngoài. Cấp quyền để tự động lưu bản mã hoá AES-256-GCM tại Documents/Zalux/zalux_vault.enc (giữ nguyên dữ liệu khi gỡ cài lại)."
-                        } else if (vaultStatus.vaultExists) {
-                            val sizeLabel = formatBytes(vaultStatus.vaultSizeBytes).ifBlank { "Đã mã hoá" }
-                            val modeLabel = if (vaultStatus.passwordProtected) "Bảo vệ bằng Mật khẩu/PIN" else "Khoá thiết bị tự động"
-                            "Đã lưu an toàn: Documents/Zalux/zalux_vault.enc ($sizeLabel • $modeLabel)"
-                        } else {
-                            "Đã cấp quyền bộ nhớ. Nhấn Sao lưu ngay để tạo Vault tại Documents/Zalux/zalux_vault.enc."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (vaultStatus.vaultExists) colors.onlineGreen else colors.textSecondary,
-                    )
-
-                    if (!vaultStatus.hasPermission) {
-                        SettingsActionChip(
-                            icon = Icons.Rounded.FolderOpen,
-                            label = "Cấp quyền & Tự động di chuyển",
-                            primary = true,
-                            onClick = onGrantStoragePermission,
-                        )
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            SettingsActionChip(
-                                icon = Icons.Rounded.Backup,
-                                label = if (vaultBusy) "Đang xử lý..." else "Sao lưu Vault ngay",
-                                primary = true,
-                                onClick = { if (!vaultBusy) onExportVault() },
-                            )
-                            SettingsActionChip(
-                                icon = Icons.Rounded.Key,
-                                label = if (vaultStatus.passwordProtected) "Đổi mật khẩu Vault" else "Đặt mật khẩu Vault",
-                                primary = false,
-                                onClick = { if (!vaultBusy) passwordDialogOpen = true },
-                            )
-                            if (vaultStatus.vaultExists) {
-                                SettingsActionChip(
-                                    icon = Icons.Rounded.Restore,
-                                    label = "Khôi phục Vault",
-                                    primary = false,
-                                    onClick = { if (!vaultBusy) restoreDialogOpen = true },
+                            if (me.phone.isNotBlank()) {
+                                Text(
+                                    text = me.phone,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Notifications & Ringtones Section
-        item(key = "notifications", contentType = "notifications") {
-            SettingsSectionLabel("THÔNG BÁO & ÂM THANH")
-            FastCard(shape = RoundedRectangle(18.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.NotificationsActive, null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Thông báo & Nhạc chuông",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-
-                    if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        SettingsActionChip(
+            item(key = "menu_card") {
+                FastCard(shape = RoundedRectangle(18.dp)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        CategoryRow(
                             icon = Icons.Rounded.NotificationsActive,
-                            label = "Cấp quyền hiển thị thông báo (Android 13+)",
-                            primary = true,
-                            onClick = onRequestNotificationPermission,
+                            title = "Thông báo & Âm thanh",
+                            subtitle = if (dp.isWatch) null else "Âm báo, nhạc chuông",
+                            onClick = { activePage = SettingsPage.Notifications },
+                        )
+                        SettingsHairline()
+                        CategoryRow(
+                            icon = Icons.Rounded.Palette,
+                            title = "Giao diện",
+                            subtitle = if (dp.isWatch) null else "Chủ đề, cỡ chữ",
+                            onClick = { activePage = SettingsPage.Appearance },
+                        )
+                        SettingsHairline()
+                        CategoryRow(
+                            icon = Icons.Rounded.ChatBubble,
+                            title = "Tin nhắn",
+                            subtitle = if (dp.isWatch) null else "Enter gửi, đã xem",
+                            onClick = { activePage = SettingsPage.Messaging },
+                        )
+                        SettingsHairline()
+                        CategoryRow(
+                            icon = Icons.Rounded.Storage,
+                            title = "Dữ liệu & Cập nhật",
+                            subtitle = if (dp.isWatch) null else "Đồng bộ, sao lưu, APK",
+                            onClick = { activePage = SettingsPage.Data },
                         )
                     }
+                }
+            }
 
-                    SwitchRow(
-                        title = "Thông báo tin nhắn mới",
-                        subtitle = "Hiện thông báo cho hội thoại chưa tắt",
-                        checked = settings.notificationsEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(notificationsEnabled = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Ẩn nội dung xem trước",
-                        subtitle = "Chỉ hiện tên người gửi trên thông báo",
-                        checked = settings.notifyHidePreview,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(notifyHidePreview = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Âm báo tin nhắn",
-                        subtitle = "Phát âm thanh khi nhận tin mới",
-                        checked = settings.messageSoundEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(messageSoundEnabled = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Nhạc chuông cuộc gọi",
-                        subtitle = "Phát nhạc chuông khi có cuộc gọi đến",
-                        checked = settings.callRingtoneEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(callRingtoneEnabled = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Rung",
-                        subtitle = "Rung khi nhận tin hoặc cuộc gọi đến",
-                        checked = settings.vibrationEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(vibrationEnabled = v) } },
-                    )
-
-                    var showSoundDialogIsCall by remember { mutableStateOf<Boolean?>(null) }
-
-                    // Custom Zalux Sound & Ringtone Pickers
-                    val msgSoundName = remember(settings.messageRingtoneUri) {
-                        NotificationHelper.getRingtoneTitle(context, settings.messageRingtoneUri, isCall = false)
+            item(key = "logout_card") {
+                SettingsActionChip(
+                    icon = Icons.Rounded.Logout,
+                    label = "Đăng xuất",
+                    danger = true,
+                    fullWidth = true,
+                    onClick = onLogout,
+                )
+            }
+        } else {
+            item(key = "sub_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { activePage = SettingsPage.Root }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { activePage = SettingsPage.Root },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Quay lại",
+                            tint = colors.textPrimary,
+                        )
                     }
-                    val callRingName = remember(settings.callRingtoneUri) {
-                        NotificationHelper.getRingtoneTitle(context, settings.callRingtoneUri, isCall = true)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = activePage.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            when (activePage) {
+                SettingsPage.Notifications -> {
+                    item(key = "notif_body") {
+                        FastCard(shape = RoundedRectangle(18.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    SettingsActionChip(
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        label = "Cấp quyền thông báo",
+                                        primary = true,
+                                        onClick = onRequestNotificationPermission,
+                                    )
+                                }
+                                SwitchRow(
+                                    title = "Thông báo tin nhắn",
+                                    checked = settings.notificationsEnabled,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(notificationsEnabled = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Âm báo tin nhắn",
+                                    checked = settings.messageSoundEnabled,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(messageSoundEnabled = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Nhạc chuông cuộc gọi",
+                                    checked = settings.callRingtoneEnabled,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(callRingtoneEnabled = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Rung",
+                                    checked = settings.vibrationEnabled,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(vibrationEnabled = v) } },
+                                )
+                                SettingsHairline()
+
+                                val msgSoundName = remember(settings.messageRingtoneUri) {
+                                    NotificationHelper.getRingtoneTitle(context, settings.messageRingtoneUri, isCall = false)
+                                }
+                                val callRingName = remember(settings.callRingtoneUri) {
+                                    NotificationHelper.getRingtoneTitle(context, settings.callRingtoneUri, isCall = true)
+                                }
+                                RingtonePickerRow(
+                                    label = "Âm báo tin nhắn",
+                                    currentTitle = msgSoundName,
+                                    onPick = { showSoundDialogIsCall = false },
+                                    onPreview = { onPreviewRingtone(settings.messageRingtoneUri, false) },
+                                )
+                                RingtonePickerRow(
+                                    label = "Nhạc chuông",
+                                    currentTitle = callRingName,
+                                    onPick = { showSoundDialogIsCall = true },
+                                    onPreview = { onPreviewRingtone(settings.callRingtoneUri, true) },
+                                )
+                            }
+                        }
                     }
+                }
 
-                    RingtonePickerRow(
-                        label = "Âm báo tin nhắn Zalux",
-                        currentTitle = msgSoundName,
-                        onPick = { showSoundDialogIsCall = false },
-                        onPreview = { onPreviewRingtone(settings.messageRingtoneUri, false) },
-                    )
+                SettingsPage.Appearance -> {
+                    item(key = "appearance_body") {
+                        FastCard(shape = RoundedRectangle(18.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SwitchRow(
+                                    title = "Liquid Glass",
+                                    checked = settings.liquidGlassEnabled,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(liquidGlassEnabled = v) } },
+                                )
+                                SettingsHairline()
 
-                    RingtonePickerRow(
-                        label = "Nhạc chuông cuộc gọi Zalux",
-                        currentTitle = callRingName,
-                        onPick = { showSoundDialogIsCall = true },
-                        onPreview = { onPreviewRingtone(settings.callRingtoneUri, true) },
-                    )
+                                ChipGroup(
+                                    label = "Chủ đề",
+                                    options = listOf(
+                                        ThemePref.Auto to "Tự động",
+                                        ThemePref.Dark to "Tối",
+                                        ThemePref.Light to "Sáng",
+                                        ThemePref.PureOled to "OLED",
+                                    ),
+                                    isSelected = { settings.themePref == it },
+                                    onSelect = { pref -> onUpdateSettings { it.copy(themePref = pref) } },
+                                )
+                                ChipGroup(
+                                    label = "Cỡ chữ tin nhắn",
+                                    options = listOf(
+                                        0.9f to "Nhỏ",
+                                        1.0f to "Vừa",
+                                        1.15f to "Lớn",
+                                        1.3f to "Rất lớn",
+                                    ),
+                                    isSelected = { abs(settings.messageFontScale - it) < 0.03f },
+                                    onSelect = { scale -> onUpdateSettings { it.copy(messageFontScale = scale) } },
+                                )
+                                ChipGroup(
+                                    label = "Chế độ thiết bị",
+                                    options = listOf(
+                                        WatchModePref.Auto to "Tự động",
+                                        WatchModePref.AlwaysWatch to "Đồng hồ",
+                                        WatchModePref.AlwaysPhone to "Điện thoại",
+                                    ),
+                                    isSelected = { settings.watchModePref == it },
+                                    onSelect = { pref -> onUpdateSettings { it.copy(watchModePref = pref) } },
+                                )
+                                ChipGroup(
+                                    label = "Đệm màn hình tròn",
+                                    options = listOf(
+                                        RoundInsetPref.Auto to "Tự động",
+                                        RoundInsetPref.On to "Bật",
+                                        RoundInsetPref.Off to "Tắt",
+                                    ),
+                                    isSelected = { settings.roundInsetPref == it },
+                                    onSelect = { pref -> onUpdateSettings { it.copy(roundInsetPref = pref) } },
+                                )
+                            }
+                        }
+                    }
+                }
 
-                    showSoundDialogIsCall?.let { isCallPicker ->
-                        val items: List<ZaluxSoundItem> = if (isCallPicker) ZaluxSounds.callRingtones else ZaluxSounds.notiSounds
-                        val selected = if (isCallPicker) settings.callRingtoneUri else settings.messageRingtoneUri
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = { showSoundDialogIsCall = null },
-                            title = {
-                                Text(if (isCallPicker) "Chọn nhạc chuông Zalux" else "Chọn âm báo tin nhắn")
-                            },
-                            text = {
-                                androidx.compose.foundation.lazy.LazyColumn(
-                                    modifier = Modifier.heightIn(max = 340.dp),
+                SettingsPage.Messaging -> {
+                    item(key = "messaging_body") {
+                        FastCard(shape = RoundedRectangle(18.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                SwitchRow(
+                                    title = "Enter để gửi",
+                                    checked = settings.sendOnEnter,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Hiển thị Đã xem",
+                                    checked = settings.displaySeen ?: true,
+                                    onCheckedChange = onSetDisplaySeen,
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Ẩn trạng thái đang nhập",
+                                    checked = settings.hideTyping,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Hiện trò chuyện đã ẩn",
+                                    checked = settings.showHiddenChats,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(showHiddenChats = v) } },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsPage.Data -> {
+                    item(key = "data_body") {
+                        FastCard(shape = RoundedRectangle(18.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (sync.running) {
+                                    Text(
+                                        sync.status.ifBlank { "Đang đồng bộ (${sync.messages} tin)..." },
+                                        color = colors.accent,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    SettingsActionChip(
+                                        icon = Icons.Rounded.Sync,
+                                        label = "Huỷ đồng bộ",
+                                        danger = true,
+                                        onClick = onSyncCancel,
+                                    )
+                                } else {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Sync,
+                                            label = "Đồng bộ mới",
+                                            primary = true,
+                                            onClick = onSyncQuick,
+                                        )
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Sync,
+                                            label = "Đồng bộ tất cả",
+                                            onClick = onSyncFull,
+                                        )
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.CleaningServices,
+                                            label = "Dọn RAM",
+                                            onClick = onShrinkRam,
+                                        )
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Sync,
+                                            label = "Kiểm tra cập nhật",
+                                            onClick = onCheckUpdate,
+                                        )
+                                    }
+                                }
+                                SettingsHairline()
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    items(items.size) { idx ->
-                                        val item = items[idx]
-                                        val isSelected = item.file == selected
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    onUpdateSettings {
-                                                        if (isCallPicker) it.copy(callRingtoneUri = item.file)
-                                                        else it.copy(messageRingtoneUri = item.file)
-                                                    }
-                                                    onPreviewRingtone(item.file, isCallPicker)
-                                                }
-                                                .padding(vertical = 10.dp, horizontal = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            androidx.compose.material3.RadioButton(
-                                                selected = isSelected,
-                                                onClick = null,
-                                            )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(
-                                                text = item.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = if (isSelected) colors.accent else colors.textPrimary,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    if (!vaultStatus.hasPermission) {
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Storage,
+                                            label = "Cấp quyền bộ nhớ",
+                                            primary = true,
+                                            onClick = onGrantStoragePermission,
+                                        )
+                                    } else {
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Storage,
+                                            label = if (vaultBusy) "Đang lưu..." else "Sao lưu dữ liệu",
+                                            onClick = { if (!vaultBusy) onExportVault() },
+                                        )
+                                        if (vaultStatus.vaultExists) {
+                                            SettingsActionChip(
+                                                icon = Icons.Rounded.Storage,
+                                                label = "Khôi phục dữ liệu",
+                                                onClick = { if (!vaultBusy) onRestoreVault(null) },
                                             )
                                         }
                                     }
                                 }
-                            },
-                            confirmButton = {
-                                androidx.compose.material3.TextButton(onClick = { showSoundDialogIsCall = null }) {
-                                    Text("Xong")
+                            }
+                        }
+                    }
+                }
+
+                SettingsPage.Root -> Unit
+            }
+        }
+    }
+
+    showSoundDialogIsCall?.let { isCallPicker ->
+        val items: List<ZaluxSoundItem> = if (isCallPicker) ZaluxSounds.callRingtones else ZaluxSounds.notiSounds
+        val selected = if (isCallPicker) settings.callRingtoneUri else settings.messageRingtoneUri
+        AlertDialog(
+            onDismissRequest = { showSoundDialogIsCall = null },
+            title = { Text(if (isCallPicker) "Chọn nhạc chuông" else "Chọn âm báo") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                    items(items.size) { idx ->
+                        val item = items[idx]
+                        val isSelected = item.file == selected
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onUpdateSettings {
+                                        if (isCallPicker) it.copy(callRingtoneUri = item.file)
+                                        else it.copy(messageRingtoneUri = item.file)
+                                    }
+                                    onPreviewRingtone(item.file, isCallPicker)
                                 }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        // Appearance & Liquid Glass Section
-        item(key = "appearance", contentType = "appearance") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        "Giao diện & Liquid Glass",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-
-                    SwitchRow(
-                        title = "Hiệu ứng Liquid Glass (Kyant0)",
-                        subtitle = "Khúc xạ kính lỏng ở thanh điều hướng (tắt để tiết kiệm pin hơn)",
-                        checked = settings.liquidGlassEnabled,
-                        onCheckedChange = { checked -> onUpdateSettings { it.copy(liquidGlassEnabled = checked) } },
-                    )
-
-                    Text("Chủ đề màu", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            ThemePref.Auto to "Tự động",
-                            ThemePref.Dark to "Tối",
-                            ThemePref.Light to "Sáng",
-                            ThemePref.PureOled to "OLED đen",
-                        ).forEach { (pref, label) ->
-                            val active = settings.themePref == pref
-                            FastCard(
-                                shape = Capsule(),
-                                surfaceColor = if (active) colors.accent else colors.glassElevated,
-                                borderColor = if (active) colors.accent else colors.glassBorder,
-                                onClick = { onUpdateSettings { it.copy(themePref = pref) } },
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) Color.White else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Bố cục thiết bị", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            WatchModePref.Auto to "Tự động",
-                            WatchModePref.AlwaysWatch to "Smartwatch",
-                            WatchModePref.AlwaysPhone to "Điện thoại",
-                        ).forEach { (pref, label) ->
-                            val active = settings.watchModePref == pref
-                            FastCard(
-                                shape = Capsule(),
-                                surfaceColor = if (active) colors.accent else colors.glassElevated,
-                                borderColor = if (active) colors.accent else colors.glassBorder,
-                                onClick = { onUpdateSettings { it.copy(watchModePref = pref) } },
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) Color.White else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Cỡ chữ tin nhắn", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            0.9f to "Nhỏ (90%)",
-                            1.0f to "Mặc định",
-                            1.15f to "Lớn (115%)",
-                            1.3f to "Rất lớn",
-                        ).forEach { (scale, label) ->
-                            val active = kotlin.math.abs(settings.messageFontScale - scale) < 0.03f
-                            FastCard(
-                                shape = Capsule(),
-                                surfaceColor = if (active) colors.accent else colors.glassElevated,
-                                borderColor = if (active) colors.accent else colors.glassBorder,
-                                onClick = { onUpdateSettings { it.copy(messageFontScale = scale) } },
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) Color.White else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Đệm màn hình tròn", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(
-                            RoundInsetPref.Auto to "Tự động",
-                            RoundInsetPref.On to "Bật",
-                            RoundInsetPref.Off to "Tắt",
-                        ).forEach { (pref, label) ->
-                            val active = settings.roundInsetPref == pref
-                            FastCard(
-                                shape = Capsule(),
-                                surfaceColor = if (active) colors.accent else colors.glassElevated,
-                                borderColor = if (active) colors.accent else colors.glassBorder,
-                                onClick = { onUpdateSettings { it.copy(roundInsetPref = pref) } },
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) Color.White else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Privacy Section
-        item(key = "privacy", contentType = "privacy") {
-            SettingsSectionLabel("TIN NHẮN & RIÊNG TƯ")
-            FastCard(shape = RoundedRectangle(18.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SwitchRow(
-                        title = "Enter để gửi tin nhắn",
-                        subtitle = "Nhấn phím Gửi trên bàn phím để gửi ngay",
-                        checked = settings.sendOnEnter,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Hiển thị trạng thái Đã xem",
-                        subtitle = "Cho người khác biết khi bạn đã đọc tin",
-                        checked = settings.displaySeen ?: true,
-                        onCheckedChange = onSetDisplaySeen,
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Ẩn trạng thái \"Đang nhập...\"",
-                        subtitle = "Không gửi trạng thái đang soạn tin",
-                        checked = settings.hideTyping,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
-                    )
-                    SettingsHairline()
-                    SwitchRow(
-                        title = "Hiện cuộc trò chuyện đã ẩn",
-                        subtitle = "Hiển thị hội thoại đã ẩn trong danh sách",
-                        checked = settings.showHiddenChats,
-                        onCheckedChange = { checked -> onUpdateSettings { it.copy(showHiddenChats = checked) } },
-                    )
-                }
-            }
-        }
-
-        // Sync & Account Actions
-        item(key = "sync_tools", contentType = "sync_tools") {
-            SettingsSectionLabel("DỮ LIỆU & CẬP NHẬT")
-            FastCard(shape = RoundedRectangle(18.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "Dữ liệu & Đồng bộ",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (sync.running) {
-                        Text(
-                            sync.status.ifBlank { "Đang đồng bộ (${sync.messages} tin)..." },
-                            color = colors.accent,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        SettingsActionChip(
-                            icon = Icons.Rounded.Sync,
-                            label = "Huỷ đồng bộ",
-                            danger = true,
-                            onClick = onSyncCancel,
-                        )
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SettingsActionChip(
-                                icon = Icons.Rounded.Sync,
-                                label = "Đồng bộ mới",
-                                primary = true,
-                                onClick = onSyncQuick,
-                            )
-                            SettingsActionChip(
-                                icon = Icons.Rounded.Sync,
-                                label = "Đồng bộ tất cả",
-                                primary = false,
-                                onClick = onSyncFull,
-                            )
-                            SettingsActionChip(
-                                icon = Icons.Rounded.CleaningServices,
-                                label = "Dọn RAM",
-                                primary = false,
-                                onClick = onShrinkRam,
-                            )
-                            SettingsActionChip(
-                                icon = Icons.Rounded.Sync,
-                                label = "Kiểm tra cập nhật",
-                                primary = false,
-                                onClick = onCheckUpdate,
+                            RadioButton(selected = isSelected, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isSelected) colors.accent else colors.textPrimary,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    SettingsActionChip(
-                        icon = Icons.Rounded.Logout,
-                        label = "Đăng xuất tài khoản",
-                        danger = true,
-                        fullWidth = true,
-                        onClick = onLogout,
-                    )
                 }
-            }
-        }
-    }
-
-    if (passwordDialogOpen) {
-        VaultPasswordDialog(
-            title = "Đặt mật khẩu / PIN cho Vault",
-            hint = "Mật khẩu giúp khôi phục Vault ngay cả khi gỡ app cài bản APK ký bằng chữ ký khác hoặc đổi sang máy mới. Để trống để dùng khoá thiết bị.",
-            confirmLabel = "Lưu mật khẩu & Sao lưu",
-            onDismiss = { passwordDialogOpen = false },
-            onConfirm = { pass ->
-                passwordDialogOpen = false
-                onSetVaultPassword(pass)
             },
-        )
-    }
-
-    if (restoreDialogOpen) {
-        VaultPasswordDialog(
-            title = "Khôi phục từ Vault",
-            hint = if (vaultStatus.passwordProtected) {
-                "Nhập mật khẩu Vault đã đặt để giải mã và khôi phục."
-            } else {
-                "Vault dùng khoá thiết bị. Để trống nếu khôi phục trên cùng máy, hoặc nhập mật khẩu nếu đã đặt."
-            },
-            confirmLabel = "Khôi phục ngay",
-            onDismiss = { restoreDialogOpen = false },
-            onConfirm = { pass ->
-                restoreDialogOpen = false
-                onRestoreVault(pass.takeIf { it.isNotEmpty() })
+            confirmButton = {
+                TextButton(onClick = { showSoundDialogIsCall = null }) {
+                    Text("Xong")
+                }
             },
         )
     }
 }
 
 @Composable
-private fun SettingsSectionLabel(title: String) {
+private fun CategoryRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
     val colors = LocalZaluxColors.current
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.textSecondary.copy(alpha = 0.85f),
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.8.sp,
-        modifier = Modifier.padding(start = 6.dp, bottom = 5.dp, top = 4.dp),
-    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.textSecondary.copy(alpha = 0.65f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ChipGroup(
+    label: String,
+    options: List<Pair<T, String>>,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (value, text) ->
+                val active = isSelected(value)
+                FastCard(
+                    shape = Capsule(),
+                    surfaceColor = if (active) colors.accent else colors.glassElevated,
+                    borderColor = if (active) colors.accent else colors.glassBorder,
+                    onClick = { onSelect(value) },
+                ) {
+                    Text(
+                        text = text,
+                        color = if (active) Color.White else colors.textPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -673,7 +613,6 @@ private fun SettingsHairline() {
 @Composable
 private fun SwitchRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -683,10 +622,13 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = colors.textSecondary.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f).padding(end = 10.dp),
+        )
         FastSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
@@ -699,9 +641,9 @@ private fun RingtonePickerRow(
     onPreview: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    FastCard(shape = RoundedRectangle(16.dp), surfaceColor = colors.glassElevated) {
+    FastCard(shape = RoundedRectangle(14.dp), surfaceColor = colors.glassElevated) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.MusicNote, null, tint = colors.accent, modifier = Modifier.size(18.dp))
@@ -711,15 +653,15 @@ private fun RingtonePickerRow(
                 Text(currentTitle, color = colors.textSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             FastCard(shape = Capsule(), onClick = onPreview) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = colors.textPrimary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(2.dp))
                     Text("Thử", color = colors.textPrimary, style = MaterialTheme.typography.labelSmall)
                 }
             }
             Spacer(Modifier.width(6.dp))
             FastCard(shape = Capsule(), surfaceColor = colors.accent, borderColor = colors.accent, onClick = onPick) {
-                Text("Chọn", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
+                Text("Chọn", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
             }
         }
     }
@@ -727,7 +669,7 @@ private fun RingtonePickerRow(
 
 @Composable
 private fun SettingsActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     primary: Boolean = false,
     danger: Boolean = false,
@@ -749,61 +691,15 @@ private fun SettingsActionChip(
         modifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier,
     ) {
         Row(
-            modifier = if (fullWidth) Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp)
-            else Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier
+                .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(label, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun VaultPasswordDialog(
-    title: String,
-    hint: String,
-    confirmLabel: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    val colors = LocalZaluxColors.current
-    var pass by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = onDismiss) {
-        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, fontWeight = FontWeight.Bold)
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedRectangle(12.dp))
-                        .background(colors.bgBottom.copy(alpha = 0.5f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    if (pass.isEmpty()) Text("Nhập mật khẩu / mã PIN...", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
-                    BasicTextField(
-                        value = pass,
-                        onValueChange = { pass = it },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        cursorBrush = SolidColor(colors.accent),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    FastCard(shape = Capsule(), onClick = onDismiss) {
-                        Text("Huỷ", color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    FastCard(shape = Capsule(), surfaceColor = colors.accent, onClick = { onConfirm(pass) }) {
-                        Text(confirmLabel, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                }
-            }
+            Text(label, color = fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }

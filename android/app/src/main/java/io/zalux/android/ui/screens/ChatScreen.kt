@@ -203,8 +203,8 @@ fun ChatScreen(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) vm.sendMediaUri(uri, isPhoto = false)
     }
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.sendMediaUri(uri, isPhoto = true)
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        uris.forEach { uri -> vm.sendMediaUri(uri, isPhoto = true) }
     }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -298,6 +298,7 @@ fun ChatScreen(
                         showSenderHeader = !msg.fromMe && !msg.isSystem && !msg.recalled && !groupedPrev,
                         groupedWithNext = groupedNext,
                         isVoicePlaying = state.playingVoiceKey == msg.stableKey,
+                        fontScale = state.settings.messageFontScale,
                         dp = dp,
                         onLongClick = { vm.openMessageActions(msg) },
                         onOpenPhoto = { url -> vm.openLightbox(url) },
@@ -521,6 +522,30 @@ fun ChatScreen(
                             }
                             IconButton(onClick = { vm.setReplyTo(null) }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Rounded.Close, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (dp.isWatch && !isRecordingVoice) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("OK", "Đang bận", "Đã xem").forEach { preset ->
+                            FastCard(
+                                shape = Capsule(),
+                                onClick = { vm.sendText(preset) },
+                            ) {
+                                Text(
+                                    text = preset,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
@@ -809,6 +834,7 @@ private fun MessageItemView(
     showSenderHeader: Boolean,
     groupedWithNext: Boolean,
     isVoicePlaying: Boolean,
+    fontScale: Float,
     dp: DisplayProfile,
     onLongClick: () -> Unit,
     onOpenPhoto: (String) -> Unit,
@@ -1152,7 +1178,9 @@ private fun MessageItemView(
                         }
                         Text(
                             text = annotated,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = (14.5f * fontScale).sp,
+                            ),
                             color = textColor,
                         )
                     }

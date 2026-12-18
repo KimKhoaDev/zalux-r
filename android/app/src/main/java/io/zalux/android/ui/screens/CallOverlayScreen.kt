@@ -141,9 +141,9 @@ fun CallOverlayScreen(
         }
     }
 
-    LaunchedEffect(isMediaActive, call.camOn, hasCamPerm, localPreviewSurface, call.frontCamera) {
+    LaunchedEffect(isMediaActive, call.camOn, hasCamPerm, localPreviewSurface, call.frontCamera, dp.isWatch) {
         if (isMediaActive && call.camOn && hasCamPerm) {
-            CallMediaEngine.startCamera(context, localPreviewSurface, call.frontCamera)
+            CallMediaEngine.startCamera(context, localPreviewSurface, call.frontCamera, lowBandwidth = dp.isWatch)
         } else {
             CallMediaEngine.stopCamera()
         }
