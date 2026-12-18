@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
@@ -109,34 +110,6 @@ fun SettingsScreen(
     var passwordDialogOpen by remember { mutableStateOf(false) }
     var restoreDialogOpen by remember { mutableStateOf(false) }
 
-    val msgRingtonePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            }
-            onUpdateSettings { it.copy(messageRingtoneUri = uri?.toString().orEmpty()) }
-        }
-    }
-
-    val callRingtonePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                res.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-            }
-            onUpdateSettings { it.copy(callRingtoneUri = uri?.toString().orEmpty()) }
-        }
-    }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -145,7 +118,7 @@ fun SettingsScreen(
             top = topContentPadding,
             bottom = bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "me_card", contentType = "account") {
             FastCard(shape = RoundedRectangle(22.dp)) {
@@ -189,7 +162,8 @@ fun SettingsScreen(
 
         // Encrypted External Vault Section (Outside Android/data)
         item(key = "vault_storage", contentType = "vault_storage") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
+            SettingsSectionLabel("SAO LƯU VAULT")
+            FastCard(shape = RoundedRectangle(18.dp)) {
                 Column(
                     Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -259,10 +233,11 @@ fun SettingsScreen(
 
         // Notifications & Ringtones Section
         item(key = "notifications", contentType = "notifications") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
+            SettingsSectionLabel("THÔNG BÁO & ÂM THANH")
+            FastCard(shape = RoundedRectangle(18.dp)) {
                 Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.NotificationsActive, null, tint = colors.accent, modifier = Modifier.size(20.dp))
@@ -286,31 +261,35 @@ fun SettingsScreen(
 
                     SwitchRow(
                         title = "Thông báo tin nhắn mới",
-                        subtitle = "Hiển thị thông báo khi có tin nhắn từ hội thoại chưa tắt",
+                        subtitle = "Hiện thông báo cho hội thoại chưa tắt",
                         checked = settings.notificationsEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(notificationsEnabled = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
                         title = "Ẩn nội dung xem trước",
                         subtitle = "Chỉ hiện tên người gửi trên thông báo",
                         checked = settings.notifyHidePreview,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(notifyHidePreview = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
                         title = "Âm báo tin nhắn",
-                        subtitle = "Phát âm thanh khi nhận tin nhắn mới",
+                        subtitle = "Phát âm thanh khi nhận tin mới",
                         checked = settings.messageSoundEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(messageSoundEnabled = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
-                        title = "Nhạc chuông cuộc gọi đến",
-                        subtitle = "Phát nhạc chuông lặp lại khi có cuộc gọi Zalo",
+                        title = "Nhạc chuông cuộc gọi",
+                        subtitle = "Phát nhạc chuông khi có cuộc gọi đến",
                         checked = settings.callRingtoneEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(callRingtoneEnabled = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
-                        title = "Rung khi có thông báo / cuộc gọi",
-                        subtitle = "Rung thiết bị khi nhận tin hoặc cuộc gọi đến",
+                        title = "Rung",
+                        subtitle = "Rung khi nhận tin hoặc cuộc gọi đến",
                         checked = settings.vibrationEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(vibrationEnabled = v) } },
                     )
@@ -529,38 +508,36 @@ fun SettingsScreen(
 
         // Privacy Section
         item(key = "privacy", contentType = "privacy") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
+            SettingsSectionLabel("TIN NHẮN & RIÊNG TƯ")
+            FastCard(shape = RoundedRectangle(18.dp)) {
                 Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        "Tin nhắn & Quyền riêng tư",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
                     SwitchRow(
                         title = "Enter để gửi tin nhắn",
-                        subtitle = "Nhấn phím Gửi/Enter trên bàn phím để gửi ngay",
+                        subtitle = "Nhấn phím Gửi trên bàn phím để gửi ngay",
                         checked = settings.sendOnEnter,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
                         title = "Hiển thị trạng thái Đã xem",
-                        subtitle = "Cho người khác biết khi bạn đã đọc tin nhắn",
+                        subtitle = "Cho người khác biết khi bạn đã đọc tin",
                         checked = settings.displaySeen ?: true,
                         onCheckedChange = onSetDisplaySeen,
                     )
+                    SettingsHairline()
                     SwitchRow(
                         title = "Ẩn trạng thái \"Đang nhập...\"",
-                        subtitle = "Không gửi trạng thái đang soạn tin cho đối phương",
+                        subtitle = "Không gửi trạng thái đang soạn tin",
                         checked = settings.hideTyping,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
                     )
+                    SettingsHairline()
                     SwitchRow(
                         title = "Hiện cuộc trò chuyện đã ẩn",
-                        subtitle = "Hiển thị các hội thoại đã ẩn trong danh sách",
+                        subtitle = "Hiển thị hội thoại đã ẩn trong danh sách",
                         checked = settings.showHiddenChats,
                         onCheckedChange = { checked -> onUpdateSettings { it.copy(showHiddenChats = checked) } },
                     )
@@ -570,7 +547,8 @@ fun SettingsScreen(
 
         // Sync & Account Actions
         item(key = "sync_tools", contentType = "sync_tools") {
-            FastCard(shape = RoundedRectangle(22.dp)) {
+            SettingsSectionLabel("DỮ LIỆU & CẬP NHẬT")
+            FastCard(shape = RoundedRectangle(18.dp)) {
                 Column(
                     Modifier.fillMaxWidth().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -669,6 +647,30 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsSectionLabel(title: String) {
+    val colors = LocalZaluxColors.current
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall,
+        color = colors.textSecondary.copy(alpha = 0.85f),
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.8.sp,
+        modifier = Modifier.padding(start = 6.dp, bottom = 5.dp, top = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsHairline() {
+    val colors = LocalZaluxColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(colors.glassBorder.copy(alpha = 0.45f)),
+    )
+}
+
+@Composable
 private fun SwitchRow(
     title: String,
     subtitle: String,
@@ -677,13 +679,13 @@ private fun SwitchRow(
 ) {
     val colors = LocalZaluxColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
-            Text(subtitle, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+            Text(title, color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = colors.textSecondary.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FastSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }

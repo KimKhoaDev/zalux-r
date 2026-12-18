@@ -208,10 +208,10 @@ fun ZaluxRootScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockHeight = if (dp.isWatch) 48.dp else 58.dp
+    val dockHeight = if (dp.isWatch) 46.dp else 58.dp
     val headerTopPad = statusTop + dp.roundTopPad + 8.dp
     val contentTopPad = headerTopPad + (if (dp.isWatch) 48.dp else 56.dp)
-    val contentBottomPad = navBottom + dp.roundBottomPad + dockHeight + 20.dp
+    val contentBottomPad = navBottom + dp.roundBottomPad + dockHeight + (if (dp.isWatch) 6.dp else 20.dp)
 
     val totalUnread = state.threads.count { it.unread > 0 && !it.hidden && !it.muted }
 
@@ -554,55 +554,108 @@ private fun HomeTabsStage(
                 }
             }
 
-            // Rewritten single-pass LiquidBottomTabs dock (smooth, bug-free, no wobble)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        start = if (dp.isWatch) dp.horizontalPad + 6.dp else 22.dp,
-                        end = if (dp.isWatch) dp.horizontalPad + 6.dp else 22.dp,
-                        bottom = navBottom + dp.roundBottomPad + 10.dp,
-                    )
-                    .widthIn(max = 360.dp),
-            ) {
-                LiquidBottomTabs(
-                    selectedTabIndex = { selectedTabIndex },
-                    onTabSelected = { idx ->
-                        MainTab.entries.getOrNull(idx)?.let { vm.setActiveTab(it) }
-                    },
-                    backdrop = backdrop,
-                    tabsCount = 3,
-                    height = dockHeight,
-                    glassEnabled = glassEnabled,
-                    isDarkTheme = colors.isDark,
+            // Bottom navigation tabs: flush/docked on smartwatch, floating LiquidBottomTabs on phone/tablet
+            val tabs = listOf(
+                Triple(MainTab.Chats, Icons.Rounded.ChatBubble, "Tin nhắn"),
+                Triple(MainTab.Contacts, Icons.Rounded.Contacts, "Danh bạ"),
+                Triple(MainTab.Settings, Icons.Rounded.Settings, "Cài đặt"),
+            )
+            if (dp.isWatch) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(if (colors.isDark) Color(0xF20D1322) else Color(0xF5FFFFFF))
+                        .padding(bottom = navBottom + dp.roundBottomPad),
                 ) {
-                    val tabs = listOf(
-                        Triple(MainTab.Chats, Icons.Rounded.ChatBubble, "Tin nhắn"),
-                        Triple(MainTab.Contacts, Icons.Rounded.Contacts, "Danh bạ"),
-                        Triple(MainTab.Settings, Icons.Rounded.Settings, "Cài đặt"),
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(0.5.dp)
+                            .background(colors.glassBorder.copy(alpha = 0.6f)),
                     )
-                    tabs.forEach { (tab, icon, label) ->
-                        val active = state.activeTab == tab
-                        val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.76f)
-                        LiquidBottomTab(onClick = { vm.setActiveTab(tab) }) {
-                            Box {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = label,
-                                    tint = fg,
-                                    modifier = Modifier.size(if (dp.isWatch) 18.dp else 21.dp),
-                                )
-                                if (tab == MainTab.Chats && totalUnread > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.unreadBadge),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(dockHeight),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.forEach { (tab, icon, label) ->
+                            val active = state.activeTab == tab
+                            val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.68f)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable { vm.setActiveTab(tab) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = fg,
+                                        modifier = Modifier.size(19.dp),
                                     )
+                                    if (tab == MainTab.Chats && totalUnread > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.unreadBadge),
+                                        )
+                                    }
                                 }
                             }
-                            if (!dp.isWatch) {
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 22.dp,
+                            end = 22.dp,
+                            bottom = navBottom + dp.roundBottomPad + 10.dp,
+                        )
+                        .widthIn(max = 360.dp),
+                ) {
+                    LiquidBottomTabs(
+                        selectedTabIndex = { selectedTabIndex },
+                        onTabSelected = { idx ->
+                            MainTab.entries.getOrNull(idx)?.let { vm.setActiveTab(it) }
+                        },
+                        backdrop = backdrop,
+                        tabsCount = 3,
+                        height = dockHeight,
+                        glassEnabled = glassEnabled,
+                        isDarkTheme = colors.isDark,
+                    ) {
+                        tabs.forEach { (tab, icon, label) ->
+                            val active = state.activeTab == tab
+                            val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.76f)
+                            LiquidBottomTab(onClick = { vm.setActiveTab(tab) }) {
+                                Box {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = fg,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                    if (tab == MainTab.Chats && totalUnread > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.unreadBadge),
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = label,

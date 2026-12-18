@@ -2,10 +2,12 @@ package io.zalux.android.media
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.AudioAttributes
@@ -15,6 +17,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.Image
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -25,6 +29,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.util.Range
 import android.view.Surface
 import io.zalux.android.bridge.ZaloBridge
 import java.util.concurrent.Executors
@@ -62,6 +67,7 @@ object CallMediaEngine {
     private var captureSession: CameraCaptureSession? = null
     private var videoEncoder: MediaCodec? = null
     private var encoderInputSurface: Surface? = null
+    private var imageReader: ImageReader? = null
     private var lastCameraFront: Boolean = true
     private var lastPreviewSurface: Surface? = null
 
@@ -80,7 +86,7 @@ object CallMediaEngine {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
+        ).coerceAtLeast(FRAME_SAMPLES * 2 * 2)
 
         val rec = runCatching {
             @SuppressLint("MissingPermission")
@@ -89,7 +95,7 @@ object CallMediaEngine {
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minRecBytes * 2,
+                minRecBytes,
             )
         }.getOrNull()
 
@@ -111,10 +117,10 @@ object CallMediaEngine {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
+        ).coerceAtLeast(FRAME_SAMPLES * 2 * 2)
 
         val track = runCatching {
-            AudioTrack.Builder()
+            val builder = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -128,9 +134,12 @@ object CallMediaEngine {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minPlayBytes * 2)
+                .setBufferSizeInBytes(minPlayBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            builder.build()
         }.getOrNull()
 
         if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
@@ -153,7 +162,7 @@ object CallMediaEngine {
                     } else if (read > 0) {
                         ZaloBridge.nativePushCallAudio(buf.copyOf(read))
                     } else {
-                        Thread.sleep(10)
+                        Thread.sleep(2)
                     }
                 }
             }.apply {
@@ -168,7 +177,7 @@ object CallMediaEngine {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 runCatching { t.play() }
                 while (audioRunning.get()) {
-                    val pcm = ZaloBridge.nativePollCallAudio(40)
+                    val pcm = ZaloBridge.nativePollCallAudio(15)
                     if (pcm != null && pcm.isNotEmpty()) {
                         t.write(pcm, 0, pcm.size)
                     }
@@ -228,17 +237,16 @@ object CallMediaEngine {
 
         decoderRunning.set(true)
         decoderThread = Thread {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
             var codec: MediaCodec? = null
             var activeHevc: Boolean? = null
             val info = MediaCodec.BufferInfo()
-            var ptsUs = 0L
 
             try {
                 while (decoderRunning.get()) {
-                    val framed = ZaloBridge.nativePollCallVideo(40) ?: continue
+                    val framed = ZaloBridge.nativePollCallVideo(15) ?: continue
                     if (framed.size <= 1) continue
                     val isHevc = framed[0].toInt() == 1
-                    val auBytes = framed.copyOfRange(1, framed.size)
 
                     if (codec == null || activeHevc != isHevc) {
                         runCatching { codec?.stop() }
@@ -246,7 +254,12 @@ object CallMediaEngine {
                         val mime = if (isHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
                         codec = runCatching {
                             MediaCodec.createDecoderByType(mime).apply {
-                                val fmt = MediaFormat.createVideoFormat(mime, 640, 480)
+                                val fmt = MediaFormat.createVideoFormat(mime, 480, 640).apply {
+                                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                                    }
+                                }
                                 configure(fmt, surface, null, 0)
                                 start()
                             }
@@ -255,15 +268,15 @@ object CallMediaEngine {
                     }
 
                     val c = codec ?: continue
-                    val inIdx = c.dequeueInputBuffer(10_000)
+                    val inIdx = c.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
                         val inBuf = c.getInputBuffer(inIdx)
                         if (inBuf != null) {
                             inBuf.clear()
-                            val n = minOf(inBuf.remaining(), auBytes.size)
-                            inBuf.put(auBytes, 0, n)
-                            c.queueInputBuffer(inIdx, 0, n, ptsUs, 0)
-                            ptsUs += 33_333L
+                            val payloadLen = framed.size - 1
+                            val n = minOf(inBuf.remaining(), payloadLen)
+                            inBuf.put(framed, 1, n)
+                            c.queueInputBuffer(inIdx, 0, n, System.nanoTime() / 1000L, 0)
                         }
                     }
                     while (decoderRunning.get()) {
@@ -315,6 +328,26 @@ object CallMediaEngine {
             cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
         } ?: cm.cameraIdList.firstOrNull() ?: return
 
+        val chars = runCatching { cm.getCameraCharacteristics(camId) }.getOrNull()
+        val sensorOrientation = chars?.get(CameraCharacteristics.SENSOR_ORIENTATION)
+            ?: if (front) 270 else 90
+        val swapDims = sensorOrientation == 90 || sensorOrientation == 270
+        val fpsRanges = chars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val targetFpsRange = fpsRanges
+            ?.filter { it.upper in 12..20 }
+            ?.minByOrNull { it.upper }
+            ?: Range(15, 15)
+
+        val supportedYuv = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888)
+        val chosenSize = supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
+            ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
+            ?: supportedYuv?.firstOrNull { it.width in 320..640 && it.height in 240..480 }
+        val capW = chosenSize?.width ?: 640
+        val capH = chosenSize?.height ?: 480
+        val encW = if (swapDims) capH else capW
+        val encH = if (swapDims) capW else capH
+
         val ht = HandlerThread("zalux-cam2").apply { start() }
         val h = Handler(ht.looper)
         cameraThread = ht
@@ -322,21 +355,56 @@ object CallMediaEngine {
 
         val enc = runCatching {
             MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 640, 480).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 600_000)
+                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 350_000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, 15)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    }
                 }
                 configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
         }.getOrNull() ?: return
 
-        val encSurface = enc.createInputSurface()
         enc.start()
         videoEncoder = enc
-        encoderInputSurface = encSurface
+        encoderInputSurface = null
         cameraRunning.set(true)
+
+        val reader = ImageReader.newInstance(capW, capH, ImageFormat.YUV_420_888, 2)
+        imageReader = reader
+        var lastFrameNs = 0L
+        val minIntervalNs = 60_000_000L // ~16 fps cap
+        reader.setOnImageAvailableListener({ r ->
+            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                if (!cameraRunning.get()) return@setOnImageAvailableListener
+                val nowNs = System.nanoTime()
+                if (nowNs - lastFrameNs < minIntervalNs) return@setOnImageAvailableListener
+                val codec = videoEncoder ?: return@setOnImageAvailableListener
+                val inIdx = codec.dequeueInputBuffer(0)
+                if (inIdx < 0) return@setOnImageAvailableListener
+                val dstImg = codec.getInputImage(inIdx)
+                if (dstImg == null) {
+                    codec.queueInputBuffer(inIdx, 0, 0, nowNs / 1000L, 0)
+                    return@setOnImageAvailableListener
+                }
+                rotateYuvImage(img, dstImg, sensorOrientation, mirrorX = front)
+                val sizeBytes = encW * encH * 3 / 2
+                codec.queueInputBuffer(inIdx, 0, sizeBytes, nowNs / 1000L, 0)
+                lastFrameNs = nowNs
+            } catch (_: Throwable) {
+            } finally {
+                img.close()
+            }
+        }, h)
 
         encoderDrainThread = Thread {
             val info = MediaCodec.BufferInfo()
@@ -376,7 +444,7 @@ object CallMediaEngine {
         }
 
         val targets = buildList {
-            add(encSurface)
+            add(reader.surface)
             if (previewSurface != null && previewSurface.isValid) add(previewSurface)
         }
 
@@ -390,8 +458,9 @@ object CallMediaEngine {
                             return
                         }
                         cameraDevice = camera
-                        val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                        val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             targets.forEach { addTarget(it) }
+                            set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
                         }
                         val sessionCb = object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(session: CameraCaptureSession) {
@@ -447,6 +516,8 @@ object CallMediaEngine {
         runCatching { videoEncoder?.stop() }
         runCatching { videoEncoder?.release() }
         videoEncoder = null
+        runCatching { imageReader?.close() }
+        imageReader = null
         runCatching { encoderInputSurface?.release() }
         encoderInputSurface = null
         runCatching { cameraThread?.quitSafely() }
@@ -494,6 +565,57 @@ object CallMediaEngine {
         } else {
             @Suppress("DEPRECATION")
             am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        }
+    }
+
+    private fun rotateYuvImage(src: Image, dst: Image, degrees: Int, mirrorX: Boolean) {
+        val srcW = src.width
+        val srcH = src.height
+        val dstW = dst.width
+        val dstH = dst.height
+        val deg = ((degrees % 360) + 360) % 360
+        for (p in 0..2) {
+            val sp = src.planes[p]
+            val dp = dst.planes[p]
+            val sW = if (p == 0) srcW else srcW / 2
+            val sH = if (p == 0) srcH else srcH / 2
+            val dW = if (p == 0) dstW else dstW / 2
+            val dH = if (p == 0) dstH else dstH / 2
+            val sBuf = sp.buffer
+            val dBuf = dp.buffer
+            val sRow = sp.rowStride
+            val sPix = sp.pixelStride
+            val dRow = dp.rowStride
+            val dPix = dp.pixelStride
+            for (dy in 0 until dH) {
+                val dRowOff = dy * dRow
+                for (dx in 0 until dW) {
+                    val mx = if (mirrorX) (dW - 1 - dx) else dx
+                    val sx: Int
+                    val sy: Int
+                    when (deg) {
+                        90 -> {
+                            sx = dy
+                            sy = sH - 1 - mx
+                        }
+                        180 -> {
+                            sx = sW - 1 - mx
+                            sy = sH - 1 - dy
+                        }
+                        270 -> {
+                            sx = sW - 1 - dy
+                            sy = mx
+                        }
+                        else -> {
+                            sx = mx
+                            sy = dy
+                        }
+                    }
+                    if (sx in 0 until sW && sy in 0 until sH) {
+                        dBuf.put(dRowOff + dx * dPix, sBuf.get(sy * sRow + sx * sPix))
+                    }
+                }
+            }
         }
     }
 
