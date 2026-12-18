@@ -1,115 +1,76 @@
 <p align="center">
-  <img src="assets/zalux.png" alt="Zalux" width="128" />
+  <img src="assets/zalux.png" alt="Zalux Android" width="120" />
 </p>
 
-# Zalux (`zalux-r`)
+<h1 align="center">Zalux Android (<code>zalux-r</code>)</h1>
 
-> **Ứng dụng nhắn tin & gọi điện máy tính viết thuần Rust trên GPUI.**  
-> Không Electron · Không WebView · Một tệp thực thi gọn nhẹ cho **Windows · macOS · Linux**.
+<p align="center">
+  <strong>Ứng dụng nhắn tin &amp; gọi điện Zalo nhẹ viết bằng Rust + Jetpack Compose (Liquid Glass) cho điện thoại &amp; đồng hồ thông minh Android 7.0+.</strong><br/>
+  Fork tối ưu cho Android từ <a href="https://github.com/todo-laterx/zalux-r">todo-laterx/zalux-r</a>.
+</p>
 
-[**Trang giới thiệu**](https://todo-laterx.github.io/zalux-r/) · [**Tải về bản mới nhất**](https://github.com/todo-laterx/zalux-r/releases/latest) · [**Ghi chú phát hành**](https://github.com/todo-laterx/zalux-r/releases) · [**Lộ trình (Roadmap)**](ROADMAP.md) · [**Triết lý UI/UX**](docs/DESIGN_PHILOSOPHY.md)
-
-Zalux được xây dựng từ gốc bằng **Rust** và **GPUI** (engine dựng giao diện GPU của Zed), biên dịch thẳng xuống API đồ họa gốc của từng hệ điều hành (**DirectX** trên Windows, **Metal** trên macOS, **Vulkan** trên Linux) để giữ giao diện mượt mà, đầy đủ tính năng làm việc hằng ngày mà không gánh thêm lớp trình duyệt nhúng cồng kềnh.
-
----
-
-## Điểm nổi bật
-
-- **Nhẹ gánh tài nguyên, giao diện tinh gọn 120Hz:** Khoảng **~270 MB RAM** ngay cả với kho lịch sử & media lớn (nhẹ hơn ~6× so với mức 1.5–1.8 GB ở app Electron), hỗ trợ theme **Sáng**, **Tối**, **Theo hệ thống**, **đổi màu chủ đạo (Primary)** toàn ứng dụng, tay nắm thu gọn Sidebar dạng **giọt nước Slime hữu cơ** kèm bong bóng xem nhanh tin chưa đọc.
-- **Nghe gọi đầy đủ 1:1 & họp nhóm:** Engine gọi thoại/video viết thuần Rust (Opus, H.264, SRTP/Zavi SFU) hỗ trợ gọi 1:1, họp nhóm, **chia sẻ màn hình**, âm thanh trực tiếp qua hệ thống (PipeWire / WASAPI / CoreAudio) và khung trả lời nhanh ngay khi từ chối cuộc gọi.
-- **Nhắn tin & làm việc trọn vẹn:**
-  - Định dạng văn bản phong phú (`Aa` / ZStyle, hỗ trợ **danh sách bullet / đánh số đa cấp** `Tab` / `Shift+Tab`, dán HTML/Markdown giữ định dạng, tách tự động tin nhắn dài vượt giới hạn giao thức).
-  - Hiển thị **emoji sprite Zalo inline** ngay khi soạn tin, **badge `@` xanh** khi được nhắc tên ở hội thoại chưa đọc, **bình chọn nhóm (Poll)** có nhân bản nhanh, nhắc hẹn, thẻ OA/ZNS v2 & VietQR.
-  - Gom cụm ảnh/video + **Lightbox** toàn màn hình (thu phóng, xoay, dải thumbnail), **lưu từng ảnh riêng hoặc tải cả cụm vào một thư mục** kèm mở nhanh thư mục và nút tải lại khi video lỗi.
-- **Bảo mật, khoá ứng dụng & quyền riêng tư tại chỗ:**
-  - **Khoá ứng dụng (App Lock)** giao diện *Centered Glass Card* dùng mã PIN 6 số (Argon2id) kết hợp **xác thực hệ điều hành** (Touch ID / Windows Hello / PolicyKit), tự khoá khi nhàn rỗi (`Ctrl+L` / `Cmd+L`) và ẩn nội dung thông báo khi đang khoá.
-  - Chặn gửi trạng thái *Đang soạn tin*, *Đã nhận*, *Đã xem*; lưu lại **tin nhắn đã thu hồi** và thùng rác ngay trên thanh điều hướng.
-  - Ẩn hội thoại bảo vệ bằng **mã PIN 4 số (Argon2id)**, mở khoá trực tiếp từ ô tìm kiếm.
-  - Mã hoá cục bộ bằng **SQLCipher AES-256** kết hợp khoá chủ lưu trong **OS Keyring** (Secret Service / Windows Credential Manager / Apple Keychain), tìm kiếm ngoại tuyến **FTS5 tiếng Việt không dấu < 50 ms**.
-- **Bộ tiện ích thực tế & tự cập nhật:**
-  - **Quản lý dữ liệu & dung lượng:** Phân tách rõ tệp hội thoại, cache ảnh xem trước và cơ sở dữ liệu tin nhắn; dọn sạch bộ đệm không mất lịch sử.
-  - **Quản lý bạn bè & tương tác:** Lọc bạn bè 0 tin nhắn / ít tương tác / theo nhãn để dọn gọn danh bạ.
-  - **Đồng bộ lịch sử từ điện thoại:** Quy trình 3 bước rõ ràng, đồng bộ hàng trăm hội thoại trong một phiên.
-  - **Tự động cập nhật:** Kiểm tra bản mới từ GitHub Releases ngay trong mục *Hệ thống*, xác thực **SHA-256 + Ed25519** trước khi cài.
-
-> Xem các tính năng đang và sắp phát triển (Chụp màn hình & chỉnh sửa tại chỗ, OCR đa nền tảng, AI Agent Bridge chủ động, Kho Theme nhiều layer, Mini-CRM/Tracking, Đa hồ sơ cô lập…) tại [**ROADMAP.md**](ROADMAP.md).
+<p align="center">
+  <a href="https://github.com/KimKhoaDev/zalux-r/releases/latest"><strong>Tải APK mới nhất</strong></a> ·
+  <a href="https://github.com/KimKhoaDev/zalux-r/releases"><strong>Ghi chú phát hành</strong></a> ·
+  <a href="https://github.com/KimKhoaDev/zalux-r/actions"><strong>CI Builds</strong></a> ·
+  <a href="https://github.com/KimKhoaDev/zalux-r/issues"><strong>Báo lỗi</strong></a>
+</p>
 
 ---
 
-## Tải về đa nền tảng
+## Tính năng chính
 
-Tải trực tiếp tại trang [**GitHub Releases**](https://github.com/todo-laterx/zalux-r/releases/latest) hoặc trên [**trang chủ Zalux**](https://todo-laterx.github.io/zalux-r/#download):
-
-| Hệ điều hành | Đồ họa GPU | Gói cài đặt | Tự động cập nhật |
-|---|---|---|---|
-| **Windows** (10 1903+ / 11 x64) | DirectX GPUI | `Zalux-Setup-x64.exe` (Cài đặt) · `zalux-r-windows-x64.zip` (Portable) | Hỗ trợ trực tiếp |
-| **macOS** (Apple Silicon & Intel) | Metal GPUI | `Zalux-macos-arm64.dmg` · `Zalux-macos-x64.dmg` · `.app.tar.gz` | Hỗ trợ trực tiếp |
-| **Linux** (x86_64 · Wayland & X11) | Vulkan GPUI | `Zalux-*-x86_64.AppImage` · `.deb` (Ubuntu/Debian) · `.rpm` (Fedora) | Hỗ trợ trực tiếp trên `.AppImage` |
-
-> **Linux gặp màn hình đen?** Thoát hẳn Zalux từ khay hệ thống rồi thử `zalux-r --lavapipe` (với AppImage, thêm `--lavapipe` sau tên tệp). Chế độ này cần Mesa Lavapipe và có thể dùng nhiều CPU hơn. Mở lại như bình thường để dùng GPU. Nếu đã đặt `VK_DRIVER_FILES` hoặc `VK_ICD_FILENAMES`, Zalux giữ cấu hình đó.
-
-> **Lưu ý Windows:** Zalux yêu cầu tối thiểu **Windows 10 phiên bản 1903 (build 18362)** trở lên (hoặc Windows 11 x64) do GPUI sử dụng API DPI `GetSystemMetricsForDpi` (từ Windows 10 1607) và thư viện ICU tích hợp sẵn của hệ điều hành (từ 1903). Các bản đời cũ hơn như Windows 10 LTSC 2015 (1507) hiện chưa được hỗ trợ.
-
----
-
-## Cấu trúc dự án
-
-```text
-src/                       Giao diện GPUI, AppStore, tích hợp hệ thống & auto-updater
-  src/main.rs              Khởi chạy GPUI + Tokio, quản lý cửa sổ chính & cửa sổ gọi
-  src/app/                 AppStore, event pump realtime, actions (chat/social/media/call/updater)
-  src/ui/                  Thành phần giao diện thuần GPUI (rail, sidebar, chat, composer, settings…)
-  src/system/              System tray, dock badge, thông báo, âm thanh, window_state, updater
-crates/
-  crates/zalo-core/        Giao thức lõi: login QR, mã hóa, HTTP envelope, WS, sync-v2, call
-  crates/zalo-app/         AppCore, SQLCipher + FTS5, realtime, sync, call 1:1 & nhóm, media
-  crates/zalo-media/       Codec & thiết bị âm thanh/hình ảnh (Opus, H.264, PipeWire/cpal)
-scripts/                   Đóng gói Linux (.AppImage/.deb/.rpm) & sinh latest.json có ký Ed25519
-docs/                      Triết lý UI/UX (DESIGN_PHILOSOPHY.md), đóng gói (PACKAGING.md) & trang giới thiệu (site/)
-ROADMAP.md                 Lộ trình các tính năng dự kiến & hướng kiến trúc chung
-```
-
-Tất cả crate nằm trọn trong workspace này, không phụ thuộc kho mã ngoài.
+- **Nhẹ & mượt (Rust core + Jetpack Compose):** Chạy trực tiếp trên **Android 7.0+ (API 24+)**, hỗ trợ cả `arm64-v8a` và `armeabi-v7a`, tự động thích ứng bố cục cho **điện thoại, máy tính bảng và smartwatch (màn tròn/vuông)**.
+- **Giao diện Liquid Glass (Kyant0):**
+  - Thanh tìm kiếm nổi trên nền chuyển sắc mờ dần (progressive blur) tích hợp tìm trò chuyện & tin nhắn.
+  - Thanh tab dưới nổi trên điện thoại/tablet và **gắn sát đáy (docked)** gọn gàng ở chế độ smartwatch.
+  - Cài đặt phân theo từng mục (`Thông báo & Âm thanh`, `Giao diện`, `Tin nhắn`, `Dữ liệu & Cập nhật`), hỗ trợ chủ đề `Tự động / Tối / Sáng / OLED` và chỉnh cỡ chữ tin nhắn.
+- **Nhắn tin & đa phương tiện:**
+  - Gửi/nhận tin nhắn tức thì (optimistic UI + cập nhật danh sách hội thoại trong bộ nhớ).
+  - Chọn & gửi **nhiều ảnh cùng lúc** (tối đa 10 ảnh), đính kèm tệp, ghi âm thoại, phản hồi (reply), biểu cảm, thu hồi, xoá, chuyển tiếp, ghim tin và bình chọn (poll).
+  - Tự động nhận diện, làm nổi bật và bấm mở liên kết (URL).
+  - Chip trả lời nhanh 1 chạm (`OK`, `Đang bận`, `Đã xem`) trên smartwatch.
+- **Nghe gọi thoại & video 1:1 / nhóm:**
+  - Âm thanh 2 chiều 16 kHz Opus + video H.264/HEVC giải mã phần cứng `MediaCodec`.
+  - Tự động xoay video dọc đúng chiều khi gửi từ camera trước/sau, tự hạ băng thông (`320×240` @ `180 kbps`) khi ở chế độ đồng hồ.
+  - Phân biệt chính xác cuộc gọi đi/đến, hiển thị tên & ảnh đại diện người gọi.
+- **Âm thanh gốc Zalux & thông báo:**
+  - Tích hợp sẵn toàn bộ **25 âm báo & nhạc chuông gốc** của Zalux (14 âm báo, 11 nhạc chuông) có nghe thử ngay trong Cài đặt.
+  - Không hiển thị thông báo "chạy trong nền" gây phiền.
+- **Sao lưu & tự cập nhật trong ứng dụng:**
+  - Sao lưu/khôi phục dữ liệu ra bộ nhớ ngoài (ngoài `Android/data`, tự động xử lý DB khi bị lỗi).
+  - Tự động kiểm tra bản phát hành mới từ GitHub Releases và tải/cài APK trực tiếp trong app (`Cài đặt → Dữ liệu & Cập nhật → Kiểm tra cập nhật`).
 
 ---
 
-## Tự biên dịch & kiểm thử
+## Cài đặt
+
+1. Tải `zalux-android.apk` tại trang [**Releases mới nhất**](https://github.com/KimKhoaDev/zalux-r/releases/latest).
+2. Cài đặt APK trên điện thoại hoặc smartwatch Android 7.0+ (bật cho phép cài đặt từ nguồn không xác định nếu được hỏi).
+3. Mở Zalux và quét mã QR bằng Zalo để đăng nhập.
+
+> **Lưu ý chữ ký APK:** CI lưu cache keystore (`zalux-ci-keystore-v1`) để giữ nguyên chữ ký giữa các bản build gần nhau. Để giữ chữ ký cố định vĩnh viễn khi tự cập nhật, hãy cấu hình GitHub Secret `ZALUX_KEYSTORE_BASE64` (cùng mật khẩu/alias tương ứng) trong repo.
+
+---
+
+## Biên dịch từ mã nguồn
+
+Yêu cầu: **JDK 21**, **Android SDK & NDK**, **Rust toolchain** (`aarch64-linux-android`, `armv7-linux-androideabi`), và **`cargo-ndk`**.
 
 ```bash
-# Chạy chế độ phát triển
-cargo run
+# 1. Biên dịch thư viện Rust JNI cho Android
+cargo ndk -t arm64-v8a -t armeabi-v7a -p 24 -o android/app/src/main/jniLibs \
+  build --release -p zalo-android
 
-# Kiểm tra biên dịch, clippy và toàn bộ unit test
-cargo check
-cargo test
-cargo test -p zalo-app
-cargo clippy --bin zalux-r -- -D clippy::correctness -D clippy::let_underscore_future
+# 2. Build APK Release
+cd android && ./gradlew assembleRelease
 ```
 
-Xem chi tiết thư viện hệ thống và cách đóng gói từng nền tảng tại [docs/PACKAGING.md](docs/PACKAGING.md).
+APK đầu ra nằm tại `android/app/build/outputs/apk/release/`. Workflow [.github/workflows/android.yml](.github/workflows/android.yml) tự động build và phát hành GitHub Release mỗi khi push lên `main`.
 
 ---
 
-## Phát hành & Tự cập nhật (Auto-Update)
+## Giấy phép & Ghi nhận
 
-Khi push tag `v*` (ví dụ `v1.0.0`), workflow [.github/workflows/release.yml](.github/workflows/release.yml) tự động biên dịch cho Linux, Windows và macOS, sinh `latest.json` + `SHA256SUMS.txt` qua [scripts/generate-latest-json.py](scripts/generate-latest-json.py) và xuất bản GitHub Release.
-
-Để bật xác thực chữ ký số **Ed25519**, cấu hình 2 GitHub Secrets trong repo:
-- `UPDATER_SIGNING_KEY`: khóa bí mật Ed25519 (seed 32 byte Base64 hoặc PEM) dùng để ký mã SHA-256 trong `latest.json`.
-- `UPDATER_PUBLIC_KEY`: khóa công khai Ed25519 (32 byte Base64) được nhúng vào binary qua biến môi trường biên dịch `ZALUX_UPDATER_PUBKEY`.
-
----
-
-## Giấy phép, Nhãn hiệu & Đóng góp
-
-- **Mã nguồn mở:** Phát hành theo giấy phép **GNU GPL v3.0 (`GPL-3.0-only`)** — xem [LICENSE](LICENSE). Bạn có thể tự do xem mã nguồn, tự biên dịch, kiểm chứng bảo mật và đóng góp; mọi bản phân phối lại có sửa đổi đều phải giữ mở mã nguồn theo cùng giấy phép.
-- **Nhãn hiệu:** Tên gọi **"Zalux"** và biểu trưng chính thức được bảo vệ theo [TRADEMARK.md](TRADEMARK.md). Các bản fork công khai có thay đổi hành vi cần đổi tên và icon riêng để tránh gây nhầm lẫn.
-- **Đóng góp, Lộ trình & Bảo mật:** Xem [ROADMAP.md](ROADMAP.md), [docs/DESIGN_PHILOSOPHY.md](docs/DESIGN_PHILOSOPHY.md), [CONTRIBUTING.md](CONTRIBUTING.md) và [SECURITY.md](SECURITY.md).
-- **Quy chuẩn quyền riêng tư & giới hạn nền tảng:** Zalux chỉ hỗ trợ quản lý dữ liệu hợp lệ của chính tài khoản đang đăng nhập. Dự án **không tiếp nhận** mọi yêu cầu vượt quyền riêng tư của người dùng khác (tìm tài khoản đã ẩn thông tin, nhắn tin/kết bạn vượt thiết lập chặn) hoặc vượt giới hạn máy chủ, spam và tự động hóa nuôi tài khoản.
-
-## Miễn trừ trách nhiệm & Lưu ý pháp lý
-
-- **Tính chất dự án:** Zalux là dự án nghiên cứu kỹ thuật mã nguồn mở độc lập, phi lợi nhuận, **không thuộc, không được tài trợ hay liên kết** dưới bất kỳ hình thức nào với Công ty Cổ phần VNG hoặc Zalo. Tên gọi **"Zalo"** là nhãn hiệu đã đăng ký của Công ty Cổ phần VNG và chỉ được nhắc tới nhằm mô tả khả năng tương thích.
-- **Rủi ro tài khoản:** Việc sử dụng ứng dụng khách (client) từ bên thứ ba không nằm trong danh sách phần mềm được Zalo phê duyệt chính thức. Dù ứng dụng phục vụ nhắn tin cá nhân thông thường, không can thiệp hạ tầng máy chủ và không hỗ trợ spam hay tự động hóa, việc đăng nhập vẫn tiềm ẩn nguy cơ bị hệ thống tự động của nền tảng hạn chế hoặc khóa tài khoản. **Người dùng tự chịu hoàn toàn trách nhiệm về mọi rủi ro đối với tài khoản của mình.**
-- **Bảo mật dữ liệu:** Ứng dụng hoạt động hoàn toàn cục bộ (*local-first*), mã hóa dữ liệu ngay trên máy người dùng; không thu thập, không lưu trữ và không truyền tải thông tin đăng nhập hay nội dung tin nhắn về bất kỳ máy chủ trung gian nào (ngoài kết nối trực tiếp tới máy chủ Zalo, ứng dụng chỉ truy vấn GitHub Releases công khai khi kiểm tra bản cập nhật).
-- **Cung cấp nguyên trạng (AS-IS):** Theo Điều 15 và 16 của giấy phép **GNU GPL v3.0**, phần mềm được cung cấp nguyên trạng không kèm bất kỳ cam kết hay bảo đảm nào; tác giả và cộng đồng đóng góp không chịu trách nhiệm pháp lý đối với mọi thiệt hại trực tiếp hoặc gián tiếp phát sinh từ việc sử dụng phần mềm.
+- Mã nguồn gốc: [**todo-laterx/zalux-r**](https://github.com/todo-laterx/zalux-r).
+- Phát hành theo giấy phép **GNU GPL v3.0 (`GPL-3.0-only`)** — xem [LICENSE](LICENSE).
