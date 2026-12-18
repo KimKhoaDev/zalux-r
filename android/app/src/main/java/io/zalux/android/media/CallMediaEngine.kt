@@ -407,10 +407,12 @@ object CallMediaEngine {
                     codec.queueInputBuffer(inIdx, 0, 0, nowNs / 1000L, 0)
                     return@setOnImageAvailableListener
                 }
-                rotateYuvImage(img, dstImg, sensorOrientation, mirrorX = front)
-                val sizeBytes = encW * encH * 3 / 2
+                val ok = runCatching {
+                    rotateYuvImage(img, dstImg, sensorOrientation, mirrorX = front)
+                }.isSuccess
+                val sizeBytes = if (ok) encW * encH * 3 / 2 else 0
                 codec.queueInputBuffer(inIdx, 0, sizeBytes, nowNs / 1000L, 0)
-                lastFrameNs = nowNs
+                if (ok) lastFrameNs = nowNs
             } catch (_: Throwable) {
             } finally {
                 img.close()
@@ -600,87 +602,86 @@ object CallMediaEngine {
             val dRow = dp.rowStride
             val dPix = dp.pixelStride
 
-            val sLen = sBuf.capacity()
-            val dLen = dBuf.capacity()
-            if (tmpSrcPlane.size < sLen) tmpSrcPlane = ByteArray(sLen)
-            if (tmpDstPlane.size < dLen) tmpDstPlane = ByteArray(dLen)
-            sBuf.position(0)
-            val sRead = minOf(sBuf.remaining(), sLen)
-            sBuf.get(tmpSrcPlane, 0, sRead)
-
+            sBuf.rewind()
+            val sRead = sBuf.remaining()
+            if (tmpSrcPlane.size < sRead) tmpSrcPlane = ByteArray(sRead)
             val srcArr = tmpSrcPlane
-            val dstArr = tmpDstPlane
-            // Preserve interleaved UV peer bytes when pixelStride == 2
-            if (dPix > 1) {
-                dBuf.position(0)
-                val dRead = minOf(dBuf.remaining(), dLen)
-                dBuf.get(dstArr, 0, dRead)
-            }
+            sBuf.get(srcArr, 0, sRead)
+            sBuf.rewind()
 
-            when (deg) {
-                90 -> {
-                    for (dy in 0 until dH) {
-                        val dRowOff = dy * dRow
+            dBuf.rewind()
+            val dLimit = dBuf.remaining()
+
+            if (dPix == 1) {
+                if (tmpDstPlane.size < dLimit) tmpDstPlane = ByteArray(dLimit)
+                val dstArr = tmpDstPlane
+                when (deg) {
+                    90 -> for (dy in 0 until dH) {
+                        val dOff = dy * dRow
                         val sx = dy
                         for (dx in 0 until dW) {
                             val mx = if (mirrorX) (dW - 1 - dx) else dx
-                            val sy = sH - 1 - mx
-                            val sIdx = sy * sRow + sx * sPix
-                            val dIdx = dRowOff + dx * dPix
-                            if (sIdx in 0 until sRead && dIdx in 0 until dLen) {
-                                dstArr[dIdx] = srcArr[sIdx]
-                            }
+                            val sIdx = (sH - 1 - mx) * sRow + sx * sPix
+                            val dIdx = dOff + dx
+                            if (sIdx in 0 until sRead && dIdx in 0 until dLimit) dstArr[dIdx] = srcArr[sIdx]
                         }
                     }
-                }
-                180 -> {
-                    for (dy in 0 until dH) {
-                        val dRowOff = dy * dRow
-                        val sy = sH - 1 - dy
-                        val sRowOff = sy * sRow
+                    180 -> for (dy in 0 until dH) {
+                        val dOff = dy * dRow
+                        val sOff = (sH - 1 - dy) * sRow
                         for (dx in 0 until dW) {
                             val mx = if (mirrorX) (dW - 1 - dx) else dx
-                            val sx = sW - 1 - mx
-                            val sIdx = sRowOff + sx * sPix
-                            val dIdx = dRowOff + dx * dPix
-                            if (sIdx in 0 until sRead && dIdx in 0 until dLen) {
-                                dstArr[dIdx] = srcArr[sIdx]
-                            }
+                            val sIdx = sOff + (sW - 1 - mx) * sPix
+                            val dIdx = dOff + dx
+                            if (sIdx in 0 until sRead && dIdx in 0 until dLimit) dstArr[dIdx] = srcArr[sIdx]
                         }
                     }
-                }
-                270 -> {
-                    for (dy in 0 until dH) {
-                        val dRowOff = dy * dRow
+                    270 -> for (dy in 0 until dH) {
+                        val dOff = dy * dRow
                         val sx = sW - 1 - dy
                         for (dx in 0 until dW) {
                             val mx = if (mirrorX) (dW - 1 - dx) else dx
-                            val sy = mx
-                            val sIdx = sy * sRow + sx * sPix
-                            val dIdx = dRowOff + dx * dPix
-                            if (sIdx in 0 until sRead && dIdx in 0 until dLen) {
-                                dstArr[dIdx] = srcArr[sIdx]
-                            }
+                            val sIdx = mx * sRow + sx * sPix
+                            val dIdx = dOff + dx
+                            if (sIdx in 0 until sRead && dIdx in 0 until dLimit) dstArr[dIdx] = srcArr[sIdx]
                         }
                     }
-                }
-                else -> {
-                    for (dy in 0 until dH) {
-                        val dRowOff = dy * dRow
-                        val sRowOff = dy * sRow
+                    else -> for (dy in 0 until dH) {
+                        val dOff = dy * dRow
+                        val sOff = dy * sRow
                         for (dx in 0 until dW) {
                             val mx = if (mirrorX) (dW - 1 - dx) else dx
-                            val sIdx = sRowOff + mx * sPix
-                            val dIdx = dRowOff + dx * dPix
-                            if (sIdx in 0 until sRead && dIdx in 0 until dLen) {
-                                dstArr[dIdx] = srcArr[sIdx]
-                            }
+                            val sIdx = sOff + mx * sPix
+                            val dIdx = dOff + dx
+                            if (sIdx in 0 until sRead && dIdx in 0 until dLimit) dstArr[dIdx] = srcArr[sIdx]
                         }
                     }
                 }
+                dBuf.put(dstArr, 0, dLimit)
+                dBuf.rewind()
+            } else {
+                // Interleaved UV (pixelStride == 2): write only this channel's bytes without reading dBuf
+                for (dy in 0 until dH) {
+                    val dOff = dy * dRow
+                    for (dx in 0 until dW) {
+                        val mx = if (mirrorX) (dW - 1 - dx) else dx
+                        val sx: Int
+                        val sy: Int
+                        when (deg) {
+                            90 -> { sx = dy; sy = sH - 1 - mx }
+                            180 -> { sx = sW - 1 - mx; sy = sH - 1 - dy }
+                            270 -> { sx = sW - 1 - dy; sy = mx }
+                            else -> { sx = mx; sy = dy }
+                        }
+                        val sIdx = sy * sRow + sx * sPix
+                        val dIdx = dOff + dx * dPix
+                        if (sIdx in 0 until sRead && dIdx in 0 until dLimit) {
+                            dBuf.put(dIdx, srcArr[sIdx])
+                        }
+                    }
+                }
+                dBuf.rewind()
             }
-            dBuf.position(0)
-            dBuf.put(dstArr, 0, minOf(dBuf.remaining(), dLen))
         }
     }
 
