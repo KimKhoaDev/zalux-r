@@ -169,6 +169,7 @@ fun CallOverlayScreen(
 
     val statusText = when {
         call.connectedAtMs > 0L -> formatDurationSec(elapsedSecs)
+        call.status.equals("incoming", true) -> "Đang gọi đến..."
         call.status.equals("ringing", true) && call.incoming -> "Đang gọi đến..."
         call.status.equals("ringing", true) -> "Đang đổ chuông..."
         call.status.equals("connected", true) -> "Đã kết nối"
@@ -488,7 +489,7 @@ fun CallOverlayScreen(
         }
 
         // Bottom circular action buttons
-        if (call.incoming && call.status.lowercase() == "ringing") {
+        if (call.incoming && (call.status.equals("incoming", true) || call.status.equals("ringing", true))) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

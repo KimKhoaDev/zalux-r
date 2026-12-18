@@ -313,18 +313,6 @@ fun SettingsScreen(
                         checked = settings.vibrationEnabled,
                         onCheckedChange = { v -> onUpdateSettings { it.copy(vibrationEnabled = v) } },
                     )
-                    SwitchRow(
-                        title = "Enter để gửi tin nhắn",
-                        subtitle = "Nhấn phím Gửi/Enter trên bàn phím để gửi ngay",
-                        checked = settings.sendOnEnter,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
-                    )
-                    SwitchRow(
-                        title = "Ẩn trạng thái \"Đang nhập...\"",
-                        subtitle = "Không gửi trạng thái đang soạn tin cho đối phương",
-                        checked = settings.hideTyping,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
-                    )
 
                     var showSoundDialogIsCall by remember { mutableStateOf<Boolean?>(null) }
 
@@ -480,6 +468,34 @@ fun SettingsScreen(
                         }
                     }
 
+                    Text("Cỡ chữ tin nhắn", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(
+                            0.9f to "Nhỏ (90%)",
+                            1.0f to "Mặc định",
+                            1.15f to "Lớn (115%)",
+                            1.3f to "Rất lớn",
+                        ).forEach { (scale, label) ->
+                            val active = kotlin.math.abs(settings.messageFontScale - scale) < 0.03f
+                            FastCard(
+                                shape = Capsule(),
+                                surfaceColor = if (active) colors.accent else colors.glassElevated,
+                                borderColor = if (active) colors.accent else colors.glassBorder,
+                                onClick = { onUpdateSettings { it.copy(messageFontScale = scale) } },
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (active) Color.White else colors.textPrimary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+
                     Text("Đệm màn hình tròn", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -518,16 +534,28 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "Quyền riêng tư",
+                        "Tin nhắn & Quyền riêng tư",
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                    SwitchRow(
+                        title = "Enter để gửi tin nhắn",
+                        subtitle = "Nhấn phím Gửi/Enter trên bàn phím để gửi ngay",
+                        checked = settings.sendOnEnter,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
                     )
                     SwitchRow(
                         title = "Hiển thị trạng thái Đã xem",
                         subtitle = "Cho người khác biết khi bạn đã đọc tin nhắn",
                         checked = settings.displaySeen ?: true,
                         onCheckedChange = onSetDisplaySeen,
+                    )
+                    SwitchRow(
+                        title = "Ẩn trạng thái \"Đang nhập...\"",
+                        subtitle = "Không gửi trạng thái đang soạn tin cho đối phương",
+                        checked = settings.hideTyping,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
                     )
                     SwitchRow(
                         title = "Hiện cuộc trò chuyện đã ẩn",

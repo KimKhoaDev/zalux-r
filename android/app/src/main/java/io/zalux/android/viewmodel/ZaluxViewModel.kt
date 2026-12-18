@@ -1727,7 +1727,9 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 ?: prev?.peerAvatar
                 ?: ""
         }
-        val incoming = low == "ringing" || v.optBoolean("incoming", false)
+        val incoming = low == "incoming" ||
+            v.optBoolean("incoming", false) ||
+            (prev?.incoming == true && low == "ringing")
         val video = v.optBoolean("video", prev?.video ?: false)
         val camOn = if (v.has("cam_on")) v.optBoolean("cam_on", false) else (prev?.camOn ?: video)
         val speakerOff = if (v.has("speaker_off")) v.optBoolean("speaker_off", false) else (prev?.speakerOff ?: !video)
@@ -1778,7 +1780,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (incoming && low == "ringing") {
+        if (incoming && (low == "incoming" || low == "ringing")) {
             NotificationHelper.startCallRinging(app, overlay, _state.value.settings)
         } else {
             NotificationHelper.stopCallRinging(app)
