@@ -123,14 +123,20 @@ object ZaloBridge {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 object PhotoCache {
-    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 48 * 1024)
+    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 6L).toInt().coerceIn(12 * 1024, 64 * 1024)
     private val cache = object : LruCache<String, ImageBitmap>(maxKb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
         }
     }
     private val inflight = ConcurrentHashMap<String, Mutex>()
-    private val imageIoDispatcher = Dispatchers.IO.limitedParallelism(8)
+    private val diskDispatcher = Dispatchers.IO.limitedParallelism(8)
+    private val netDispatcher = Dispatchers.IO.limitedParallelism(12)
+    private val writeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "zalux-img-disk").apply { isDaemon = true }
+    }
+    private val writeCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val HEX = "0123456789abcdef".toCharArray()
 
     @Volatile
     private var diskCacheDir: File? = null
@@ -152,49 +158,68 @@ object PhotoCache {
 
         val key = "$url@$maxDimPx"
         val mutex = inflight.getOrPut(key) { Mutex() }
-        return mutex.withLock {
-            cache.get(url)?.let { return@withLock it }
-            withContext(imageIoDispatcher) {
-                cache.get(url)?.let { return@withContext it }
-
+        return try {
+            mutex.withLock {
+                cache.get(url)?.let { return@withLock it }
                 val diskFile = diskCacheDir?.let { File(it, sha256Hex(url)) }
-                val bytes = if (diskFile != null && diskFile.isFile && diskFile.length() > 0L) {
-                    runCatching { diskFile.readBytes() }.getOrNull()
-                } else {
-                    null
-                } ?: ZaloBridge.nativeFetchPhotoBytes(url)?.also { fetched ->
+                val cachedBytes = if (diskFile != null) {
+                    withContext(diskDispatcher) {
+                        if (diskFile.isFile && diskFile.length() > 0L) {
+                            runCatching { diskFile.readBytes() }.getOrNull()
+                        } else null
+                    }
+                } else null
+
+                val bytes = cachedBytes ?: withContext(netDispatcher) {
+                    ZaloBridge.nativeFetchPhotoBytes(url)
+                }?.also { fetched ->
                     if (fetched.isNotEmpty() && diskFile != null) {
-                        runCatching {
-                            diskFile.writeBytes(fetched)
-                            trimDiskCacheIfNeeded()
+                        writeExecutor.execute {
+                            runCatching {
+                                diskFile.writeBytes(fetched)
+                                if (writeCounter.incrementAndGet() % 30 == 0) {
+                                    trimDiskCacheIfNeeded()
+                                }
+                            }
                         }
                     }
                 }
 
-                if (bytes == null || bytes.isEmpty()) return@withContext null
+                if (bytes == null || bytes.isEmpty()) return@withLock null
 
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                val longest = maxOf(bounds.outWidth, bounds.outHeight)
-                if (longest > maxDimPx && maxDimPx > 0) {
-                    while ((longest / (sample * 2)) >= maxDimPx) {
-                        sample *= 2
+                withContext(Dispatchers.Default) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                    if (longest > maxDimPx && maxDimPx > 0) {
+                        while ((longest / (sample * 2)) >= maxDimPx) {
+                            sample *= 2
+                        }
                     }
+                    val isJpeg = bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        if (isJpeg) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                    }
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        ?: return@withContext null
+                    val img = bmp.asImageBitmap()
+                    cache.put(url, img)
+                    img
                 }
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    ?: return@withContext null
-                val img = bmp.asImageBitmap()
-                cache.put(url, img)
-                img
             }
+        } finally {
+            inflight.remove(key, mutex)
         }
     }
 
     suspend fun saveToGallery(context: Context, url: String): Result<String> = withContext(Dispatchers.IO) {
-        val bytes = ZaloBridge.nativeFetchPhotoBytes(url)
-            ?.takeIf { it.isNotEmpty() }
+        val diskFile = diskCacheDir?.let { File(it, sha256Hex(url)) }
+        val bytes = (if (diskFile != null && diskFile.isFile && diskFile.length() > 0L) {
+            runCatching { diskFile.readBytes() }.getOrNull()
+        } else null)
+            ?: ZaloBridge.nativeFetchPhotoBytes(url)?.takeIf { it.isNotEmpty() }
             ?: return@withContext Result.failure(IllegalStateException("Không tải được dữ liệu ảnh"))
         saveImageBytesToGallery(context, bytes, "Zalux_${System.currentTimeMillis()}.jpg", "image/jpeg")
     }
@@ -247,11 +272,13 @@ object PhotoCache {
 
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            sb.append(String.format("%02x", b))
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX[v ushr 4]
+            out[i * 2 + 1] = HEX[v and 0x0F]
         }
-        return sb.toString()
+        return String(out)
     }
 
     fun clear() {

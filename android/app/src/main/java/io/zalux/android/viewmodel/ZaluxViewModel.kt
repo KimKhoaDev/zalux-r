@@ -705,8 +705,17 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             sending = true,
         )
         _state.update { cur ->
+            val idx = cur.threads.indexOfFirst { it.id == tid }
+            val nextThreads = if (idx >= 0) {
+                val old = cur.threads[idx]
+                cur.threads.toMutableList().apply {
+                    removeAt(idx)
+                    add(0, old.copy(last = clean, lastTs = optimistic.ts, lastMine = true))
+                }
+            } else cur.threads
             cur.copy(
                 messages = cur.messages + optimistic,
+                threads = nextThreads,
                 replyTo = null,
                 scrollToBottomNonce = cur.scrollToBottomNonce + 1,
             )

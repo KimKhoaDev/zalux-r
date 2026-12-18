@@ -120,15 +120,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --tags --force
-          LAST_NUM=$(git tag -l 'android-*' | sed -E 's/^android-([0-9]+)$/\1/' | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
-          if [ -z "$LAST_NUM" ]; then
-            NEXT_NUM=1
+          VER_CODE=$(grep -E 'versionCode\s*=' android/app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g' || true)
+          VER_NAME=$(grep -E 'versionName\s*=' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          if [ -n "$VER_CODE" ] && ! git rev-parse "android-${VER_CODE}" >/dev/null 2>&1; then
+            TAG="android-${VER_CODE}"
           else
-            NEXT_NUM=$((LAST_NUM + 1))
+            LAST_NUM=$(git tag -l 'android-*' | sed -E 's/^android-([0-9]+)$/\1/' | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
+            NEXT_NUM=$(( ${LAST_NUM:-0} + 1 ))
+            TAG="android-${NEXT_NUM}"
           fi
-          TAG="android-${NEXT_NUM}"
+          TITLE="Zalux Android ${VER_NAME:+v$VER_NAME }($TAG)"
           echo "Creating release $TAG..."
           gh release create "$TAG" dist-apk/zalux-android.apk \
             --target "${{ github.sha }}" \
-            --title "Zalux Android $TAG" \
-            --notes "Tự động đóng gói APK Android 7.0+ (arm64-v8a + armeabi-v7a) từ commit \`${GITHUB_SHA::7}\`."
+            --title "$TITLE" \
+            --notes "Zalux Android ${VER_NAME:-} (\`$TAG\`) — Android 7.0+ (arm64-v8a + armeabi-v7a) từ commit \`${GITHUB_SHA::7}\`."

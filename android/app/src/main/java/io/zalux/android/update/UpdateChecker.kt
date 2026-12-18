@@ -50,7 +50,9 @@ object UpdateChecker {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val obj = JSONObject(body)
                 val tag = obj.optString("tag_name", "").trim()
-                val remoteCode = Regex("""(\d+)""").find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val remoteCode = Regex("""android-(\d+)""", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""(\d+)$""").find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 0
                 val currentCode = currentVersionCode(context)
                 if (remoteCode <= currentCode) return@runCatching null
 
@@ -116,7 +118,7 @@ object UpdateChecker {
                 var lastPct = -1
                 conn.inputStream.use { input ->
                     tmpFile.outputStream().use { output ->
-                        val buf = ByteArray(64 * 1024)
+                        val buf = ByteArray(128 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n <= 0) break

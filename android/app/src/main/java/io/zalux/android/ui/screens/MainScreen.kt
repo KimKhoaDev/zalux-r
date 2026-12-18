@@ -208,7 +208,7 @@ fun ZaluxRootScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockHeight = if (dp.isWatch) 46.dp else 58.dp
+    val dockHeight = if (dp.isWatch) 38.dp else 58.dp
     val headerTopPad = statusTop + dp.roundTopPad + 8.dp
     val contentTopPad = headerTopPad + (if (dp.isWatch) 48.dp else 56.dp)
     val contentBottomPad = navBottom + dp.roundBottomPad + dockHeight + (if (dp.isWatch) 6.dp else 20.dp)
@@ -589,7 +589,7 @@ private fun HomeTabsStage(
                     ) {
                         tabs.forEach { (tab, icon, label) ->
                             val active = state.activeTab == tab
-                            val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.68f)
+                            val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.62f)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -597,21 +597,32 @@ private fun HomeTabsStage(
                                     .clickable { vm.setActiveTab(tab) },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Box {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        tint = fg,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                    if (tab == MainTab.Chats && totalUnread > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.unreadBadge),
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Capsule())
+                                        .then(
+                                            if (active) Modifier.background(colors.accent.copy(alpha = 0.18f))
+                                            else Modifier
                                         )
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = fg,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        if (tab == MainTab.Chats && totalUnread > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.unreadBadge),
+                                            )
+                                        }
                                     }
                                 }
                             }

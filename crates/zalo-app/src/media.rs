@@ -466,13 +466,16 @@ impl AppCore {
             .map_err(|e| e.to_string())??
         };
 
-        // Ghi cache đĩa atomic (lỗi ghi đĩa không làm fail việc hiển thị ảnh).
+        // Ghi cache đĩa atomic ở background để trả ảnh về UI ngay lập tức.
         let tmp_out = dir.join(format!("{key}-{}.bin.tmp", nonce()));
-        if tokio::fs::write(&tmp_out, &final_bytes).await.is_ok() {
-            if tokio::fs::rename(&tmp_out, &cache_path).await.is_err() {
-                let _ = tokio::fs::remove_file(&tmp_out).await;
+        let bytes_for_disk = final_bytes.clone();
+        tokio::spawn(async move {
+            if tokio::fs::write(&tmp_out, &bytes_for_disk).await.is_ok() {
+                if tokio::fs::rename(&tmp_out, &cache_path).await.is_err() {
+                    let _ = tokio::fs::remove_file(&tmp_out).await;
+                }
             }
-        }
+        });
 
         Ok(final_bytes)
     }

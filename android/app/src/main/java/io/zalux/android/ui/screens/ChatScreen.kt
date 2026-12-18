@@ -1171,8 +1171,8 @@ private fun MessageItemView(
                         PollCardContent(poll, textColor, subColor, onVotePoll)
                     }
 
-                    // Text body with auto-detected & highlighted links
-                    if (msg.text.isNotBlank() && msg.kind != "call") {
+                    // Text body with auto-detected & highlighted links (hide placeholder labels like [Hình ảnh]/[Ảnh]/[Tệp])
+                    if (msg.text.isNotBlank() && msg.kind != "call" && !isMediaPlaceholderText(msg)) {
                         val linkColor = if (msg.fromMe) Color(0xFFB3E5FC) else colors.accent
                         val annotated = remember(msg.text, linkColor) {
                             buildLinkifiedText(msg.text, linkColor)
@@ -1745,6 +1745,31 @@ private fun isSameDay(ts1: Long, ts2: Long): Boolean {
 }
 
 private val URL_REGEX = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"{}|\\^`\[\]]+)""")
+
+private fun isMediaPlaceholderText(msg: MessageItem): Boolean {
+    val hasMedia = when (msg.kind) {
+        "photo", "video" -> msg.photoUrl.isNotBlank()
+        "file" -> msg.fileName.isNotBlank() || msg.fileSize > 0L
+        "sticker", "voice", "gif" -> true
+        else -> false
+    }
+    if (!hasMedia) return false
+    val t = msg.text.trim().lowercase()
+    if (t in setOf(
+            "[hình ảnh]", "[ảnh]", "{ảnh}", "[photo]", "[image]",
+            "[tệp]", "[file]", "[tệp đính kèm]",
+            "[video]", "[sticker]", "[gif]", "[nhãn dán]",
+            "[tin nhắn thoại]", "[ghi âm]", "[voice]", "[đính kèm]",
+        )
+    ) return true
+    if (msg.kind == "file") {
+        val fn = msg.fileName.trim().lowercase()
+        if (t == fn || t == "[tệp] $fn" || t == "[file] $fn" || t.startsWith("[tệp]") || t.startsWith("[file]")) {
+            return true
+        }
+    }
+    return false
+}
 
 private fun buildLinkifiedText(text: String, linkColor: Color): AnnotatedString {
     val matches = URL_REGEX.findAll(text).toList()
