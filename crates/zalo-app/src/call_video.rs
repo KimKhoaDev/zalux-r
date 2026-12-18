@@ -671,7 +671,7 @@ fn run_1v1_capture_loop(
         let mut tx_keys = 0u32;
         let mut asm = AuAssembler::default();
         while !stop.load(Ordering::Relaxed) {
-            match capture.nals.recv_timeout(Duration::from_millis(120)) {
+            match capture.nals.recv_timeout(Duration::from_millis(20)) {
                 Ok(nal) => {
                     if let Some(au) = asm.push_nal(&nal) {
                         if stop.load(Ordering::Relaxed) {
@@ -806,7 +806,7 @@ pub fn start_capture_to_with_preview(
         let mut last_cap_us: Option<u64> = None;
         let mut asm = AuAssembler::default();
         while !stop.load(Ordering::Relaxed) && !cam_stop.load(Ordering::Relaxed) {
-            match capture.nals.recv_timeout(Duration::from_millis(120)) {
+            match capture.nals.recv_timeout(Duration::from_millis(20)) {
                 Ok(nal) => {
                     if let Some(au) = asm.push_nal(&nal) {
                         if stop.load(Ordering::Relaxed) || cam_stop.load(Ordering::Relaxed) {
@@ -906,7 +906,7 @@ pub fn start_screen_capture_to_with_preview(
         let mut last_cap_us: Option<u64> = None;
         let mut asm = AuAssembler::default();
         while !stop.load(Ordering::Relaxed) && !screen_stop.load(Ordering::Relaxed) {
-            match capture.nals.recv_timeout(Duration::from_millis(120)) {
+            match capture.nals.recv_timeout(Duration::from_millis(20)) {
                 Ok(nal) => {
                     if let Some(au) = asm.push_nal(&nal) {
                         if stop.load(Ordering::Relaxed) || screen_stop.load(Ordering::Relaxed) {

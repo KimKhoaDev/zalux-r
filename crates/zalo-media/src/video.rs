@@ -318,7 +318,7 @@ impl VideoCapture {
         {
             let _ = (device, width, height, fps);
             let stop = Arc::new(AtomicBool::new(false));
-            let (tx, rx) = sync_channel::<Vec<u8>>(32);
+            let (tx, rx) = sync_channel::<Vec<u8>>(4);
             let lock = ANDROID_VIDEO_TX.get_or_init(|| Mutex::new(None));
             if let Ok(mut g) = lock.lock() {
                 *g = Some(tx);
@@ -424,7 +424,7 @@ impl VideoCapture {
         {
             let _ = (device, width, height, fps);
             let stop = Arc::new(AtomicBool::new(false));
-            let (tx, rx) = sync_channel::<Vec<u8>>(32);
+            let (tx, rx) = sync_channel::<Vec<u8>>(4);
             let lock = ANDROID_VIDEO_TX.get_or_init(|| Mutex::new(None));
             if let Ok(mut g) = lock.lock() {
                 *g = Some(tx);
