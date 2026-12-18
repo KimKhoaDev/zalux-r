@@ -1500,10 +1500,13 @@ private fun canGroupMessages(prev: MessageItem, cur: MessageItem): Boolean {
     return abs(cur.ts - prev.ts) <= 180_000L
 }
 
+private val chatCal1 = ThreadLocal.withInitial { Calendar.getInstance() }
+private val chatCal2 = ThreadLocal.withInitial { Calendar.getInstance() }
+
 private fun isSameDay(ts1: Long, ts2: Long): Boolean {
     if (ts1 <= 0L || ts2 <= 0L) return true
-    val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
-    val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
+    val c1 = chatCal1.get()!!.apply { timeInMillis = ts1 }
+    val c2 = chatCal2.get()!!.apply { timeInMillis = ts2 }
     return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
         c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
 }

@@ -7,17 +7,18 @@ import android.media.MediaPlayer
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 interface EventCallback {
@@ -112,12 +113,28 @@ object ZaloBridge {
     external fun nativeCallMute(callId: String, muted: Boolean, isGroup: Boolean)
     external fun nativeCallSpeaker(speakerOff: Boolean, isGroup: Boolean)
     external fun nativeShrinkMemory()
+    external fun nativeCheckpointDb(): String
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 object PhotoCache {
-    private val cache = LruCache<String, ImageBitmap>(128)
+    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 28 * 1024)
+    private val cache = object : LruCache<String, ImageBitmap>(maxKb) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
+        }
+    }
     private val inflight = ConcurrentHashMap<String, Mutex>()
-    private val fetchSemaphore = Semaphore(4)
+    private val imageIoDispatcher = Dispatchers.IO.limitedParallelism(4)
+
+    @Volatile
+    private var diskCacheDir: File? = null
+
+    fun init(context: Context) {
+        val dir = File(context.cacheDir, "img_cache")
+        if (!dir.exists()) runCatching { dir.mkdirs() }
+        diskCacheDir = dir
+    }
 
     fun peek(url: String): ImageBitmap? {
         if (url.isBlank()) return null
@@ -132,64 +149,109 @@ object PhotoCache {
         val mutex = inflight.getOrPut(key) { Mutex() }
         return mutex.withLock {
             cache.get(url)?.let { return@withLock it }
-            withContext(Dispatchers.IO) {
-                fetchSemaphore.withPermit {
-                    cache.get(url)?.let { return@withPermit it }
-                    val bytes = ZaloBridge.nativeFetchPhotoBytes(url) ?: return@withPermit null
-                    if (bytes.isEmpty()) return@withPermit null
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    val longest = maxOf(bounds.outWidth, bounds.outHeight)
-                    if (longest > maxDimPx && maxDimPx > 0) {
-                        while ((longest / (sample * 2)) >= maxDimPx) {
-                            sample *= 2
+            withContext(imageIoDispatcher) {
+                cache.get(url)?.let { return@withContext it }
+
+                val diskFile = diskCacheDir?.let { File(it, sha256Hex(url)) }
+                val bytes = if (diskFile != null && diskFile.isFile && diskFile.length() > 0L) {
+                    runCatching { diskFile.readBytes() }.getOrNull()
+                } else {
+                    null
+                } ?: ZaloBridge.nativeFetchPhotoBytes(url)?.also { fetched ->
+                    if (fetched.isNotEmpty() && diskFile != null) {
+                        runCatching {
+                            diskFile.writeBytes(fetched)
+                            trimDiskCacheIfNeeded()
                         }
                     }
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                        ?: return@withPermit null
-                    val img = bmp.asImageBitmap()
-                    cache.put(url, img)
-                    img
                 }
+
+                if (bytes == null || bytes.isEmpty()) return@withContext null
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                if (longest > maxDimPx && maxDimPx > 0) {
+                    while ((longest / (sample * 2)) >= maxDimPx) {
+                        sample *= 2
+                    }
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                    ?: return@withContext null
+                val img = bmp.asImageBitmap()
+                cache.put(url, img)
+                img
             }
         }
     }
 
     suspend fun saveToGallery(context: Context, url: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val bytes = ZaloBridge.nativeFetchPhotoBytes(url)
-                ?.takeIf { it.isNotEmpty() }
-                ?: error("Không tải được dữ liệu ảnh")
-            val filename = "Zalux_${System.currentTimeMillis()}.jpg"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Zalux")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: error("Không tạo được mục MediaStore")
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    ?: error("Không ghi được ảnh")
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                "Đã lưu vào Thư viện/Zalux"
-            } else {
-                val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
-                val target = File(dir, filename)
-                FileOutputStream(target).use { it.write(bytes) }
-                "Đã lưu: ${target.name}"
+        val bytes = ZaloBridge.nativeFetchPhotoBytes(url)
+            ?.takeIf { it.isNotEmpty() }
+            ?: return@withContext Result.failure(IllegalStateException("Không tải được dữ liệu ảnh"))
+        saveImageBytesToGallery(context, bytes, "Zalux_${System.currentTimeMillis()}.jpg", "image/jpeg")
+    }
+
+    suspend fun saveQrToGallery(context: Context, base64: String): Result<String> = withContext(Dispatchers.IO) {
+        val raw = runCatching { Base64.decode(base64, Base64.DEFAULT) }
+            .getOrElse { return@withContext Result.failure(IllegalArgumentException("Mã QR không hợp lệ")) }
+        if (raw.isEmpty()) return@withContext Result.failure(IllegalStateException("Chưa có dữ liệu QR"))
+        saveImageBytesToGallery(context, raw, "Zalux_QR_${System.currentTimeMillis()}.png", "image/png")
+    }
+
+    private fun saveImageBytesToGallery(
+        context: Context,
+        bytes: ByteArray,
+        filename: String,
+        mimeType: String,
+    ): Result<String> = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Zalux")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
             }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error("Không tạo được mục MediaStore")
+            resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: error("Không ghi được ảnh")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "Đã lưu vào Thư viện/Zalux"
+        } else {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
+            val target = File(dir, filename)
+            FileOutputStream(target).use { it.write(bytes) }
+            "Đã lưu: ${target.name}"
         }
+    }
+
+    private fun trimDiskCacheIfNeeded() {
+        val dir = diskCacheDir ?: return
+        val files = dir.listFiles() ?: return
+        if (files.size < 180) return
+        val total = files.sumOf { it.length() }
+        if (total <= 40L * 1024L * 1024L) return
+        files.sortedBy { it.lastModified() }.take(files.size / 3).forEach { it.delete() }
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format("%02x", b))
+        }
+        return sb.toString()
     }
 
     fun clear() {
         cache.evictAll()
+        runCatching { diskCacheDir?.listFiles()?.forEach { it.delete() } }
     }
 }
 

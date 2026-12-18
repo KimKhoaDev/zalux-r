@@ -4,18 +4,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +44,8 @@ private val avatarPalettes = listOf(
 private val sdfTime = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 private val sdfDate = ThreadLocal.withInitial { SimpleDateFormat("dd/MM", Locale.getDefault()) }
 private val sdfDayHeader = ThreadLocal.withInitial { SimpleDateFormat("dd 'tháng' MM, yyyy", Locale("vi", "VN")) }
+private val tlCalNow = ThreadLocal.withInitial { Calendar.getInstance() }
+private val tlCalTarget = ThreadLocal.withInitial { Calendar.getInstance() }
 
 @Composable
 fun ZaluxAvatar(
@@ -64,7 +59,7 @@ fun ZaluxAvatar(
     val colors = LocalZaluxColors.current
     val bmp by produceState(initialValue = PhotoCache.peek(avatarUrl), avatarUrl) {
         if (avatarUrl.isNotBlank() && value == null) {
-            value = PhotoCache.load(avatarUrl, 160)
+            value = PhotoCache.load(avatarUrl, 96)
         }
     }
     val palette = if (isCloud) {
@@ -165,8 +160,8 @@ fun PhotoImage(
 
 fun formatShortTime(tsMs: Long): String {
     if (tsMs <= 0L) return ""
-    val now = Calendar.getInstance()
-    val cal = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val now = tlCalNow.get()!!.apply { timeInMillis = System.currentTimeMillis() }
+    val cal = tlCalTarget.get()!!.apply { timeInMillis = tsMs }
     val sameDay =
         now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
             now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
@@ -184,8 +179,8 @@ fun formatClockOnly(tsMs: Long): String {
 
 fun formatDayDivider(tsMs: Long): String {
     if (tsMs <= 0L) return ""
-    val now = Calendar.getInstance()
-    val cal = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val now = tlCalNow.get()!!.apply { timeInMillis = System.currentTimeMillis() }
+    val cal = tlCalTarget.get()!!.apply { timeInMillis = tsMs }
     if (now.get(Calendar.YEAR) == cal.get(Calendar.YEAR)) {
         val diff = now.get(Calendar.DAY_OF_YEAR) - cal.get(Calendar.DAY_OF_YEAR)
         if (diff == 0) return "Hôm nay"

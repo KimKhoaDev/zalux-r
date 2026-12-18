@@ -663,3 +663,11 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeShrinkMemor
 ) {
     let _ = with_bridge(|b| b.shrink_memory());
 }
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCheckpointDb<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.checkpoint_db())
+}

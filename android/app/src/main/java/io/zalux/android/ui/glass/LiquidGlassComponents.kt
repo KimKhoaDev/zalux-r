@@ -1,13 +1,24 @@
 package io.zalux.android.ui.glass
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -15,6 +26,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
@@ -26,6 +40,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import io.zalux.android.ui.theme.LocalZaluxColors
 
@@ -125,9 +140,9 @@ fun FloatingGlassSurface(
 ) {
     val colors = LocalZaluxColors.current
     val surfaceColor = tintColor ?: if (colors.isDark) {
-        Color(0xFF141D30).copy(alpha = 0.56f)
+        Color(0xFF141D30).copy(alpha = 0.60f)
     } else {
-        Color(0xFFFAFBFD).copy(alpha = 0.62f)
+        Color(0xFFFAFBFD).copy(alpha = 0.72f)
     }
 
     if (canUseLiveGlass(glassEnabled)) {
@@ -158,7 +173,7 @@ fun FloatingGlassSurface(
         Box(
             modifier = modifier
                 .clip(shape)
-                .background(if (colors.isDark) colors.glassElevated else Color.White.copy(alpha = 0.90f))
+                .background(if (colors.isDark) colors.glassElevated else Color.White.copy(alpha = 0.92f))
                 .border(0.75.dp, colors.glassBorder, shape),
             content = content,
         )
@@ -189,4 +204,52 @@ fun FastCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         content = content,
     )
+}
+
+/**
+ * Zero-shader GPU-free spring toggle for use inside scrolling LazyColumns (SettingsScreen).
+ */
+@Composable
+fun FastSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalZaluxColors.current
+    val offColor = if (colors.isDark) Color(0xFF475569).copy(alpha = 0.65f) else Color(0xFFCBD5E1)
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) Color(0xFF34C759) else offColor,
+        label = "fastSwitchTrack",
+    )
+    val thumbProgress = remember { Animatable(if (checked) 1f else 0f) }
+    LaunchedEffect(checked) {
+        thumbProgress.animateTo(
+            targetValue = if (checked) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 620f),
+        )
+    }
+    val travelPx = with(LocalDensity.current) { 22.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .size(50.dp, 28.dp)
+            .clip(Capsule())
+            .background(trackColor)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Switch,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .padding(3.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer { translationX = thumbProgress.value * travelPx }
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
 }

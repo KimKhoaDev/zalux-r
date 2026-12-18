@@ -1,10 +1,12 @@
 package io.zalux.android.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,20 +30,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.Capsule
 import io.zalux.android.bridge.ZaloBridge
 import io.zalux.android.model.AppScreen
 import io.zalux.android.model.MainTab
+import io.zalux.android.storage.VaultStorage
 import io.zalux.android.ui.glass.FloatingGlassSurface
 import io.zalux.android.ui.glass.LiquidBottomTab
 import io.zalux.android.ui.glass.LiquidBottomTabs
@@ -58,8 +66,50 @@ fun ZaluxRootScreen(
     dp: DisplayProfile,
 ) {
     val colors = LocalZaluxColors.current
+    val context = LocalContext.current
     val glassEnabled = state.settings.liquidGlassEnabled
     val activeThread = state.threads.find { it.id == state.selectedThreadId }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        vm.refreshPermissionAndVaultStatus()
+    }
+
+    val manageStorageSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        vm.refreshPermissionAndVaultStatus()
+    }
+
+    val legacyWriteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        vm.refreshPermissionAndVaultStatus()
+    }
+
+    val requestStoragePermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = VaultStorage.openManageStorageIntent(context)
+            if (intent != null) {
+                manageStorageSettingsLauncher.launch(intent)
+            }
+        } else {
+            legacyWriteLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    var askedNotifOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(state.screen) {
+        if (state.screen == AppScreen.Main &&
+            !askedNotifOnce &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !state.hasNotificationPermission
+        ) {
+            askedNotifOnce = true
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     if (state.screen != AppScreen.Main) {
         LiquidGlassStage(
@@ -68,12 +118,22 @@ fun ZaluxRootScreen(
             floatingOverlay = { backdrop ->
                 when (state.screen) {
                     AppScreen.Booting -> BootingScreen(dp, backdrop, glassEnabled, state.bootError)
+                    AppScreen.VaultUnlock -> VaultUnlockScreen(
+                        dp = dp,
+                        backdrop = backdrop,
+                        glassEnabled = glassEnabled,
+                        busy = state.vaultBusy,
+                        error = state.vaultUnlockError,
+                        onUnlock = { vm.unlockVault(it) },
+                        onSkip = { vm.skipVaultUnlock() },
+                    )
                     AppScreen.Login -> LoginScreen(
                         qr = state.qr,
                         dp = dp,
                         backdrop = backdrop,
                         glassEnabled = glassEnabled,
                         onRefreshQr = { vm.startQr() },
+                        onSaveQr = { b64 -> vm.saveQrPhoto(b64) },
                     )
                     AppScreen.Main -> Unit
                 }
@@ -138,7 +198,7 @@ fun ZaluxRootScreen(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockHeight = if (dp.isWatch) 52.dp else 62.dp
+    val dockHeight = if (dp.isWatch) 48.dp else 58.dp
     val headerTopPad = statusTop + dp.roundTopPad + 8.dp
     val contentTopPad = headerTopPad + (if (dp.isWatch) 48.dp else 56.dp)
     val contentBottomPad = navBottom + dp.roundBottomPad + dockHeight + 20.dp
@@ -158,6 +218,12 @@ fun ZaluxRootScreen(
                     navBottom = navBottom,
                     dockHeight = dockHeight,
                     totalUnread = totalUnread,
+                    onRequestStoragePermission = requestStoragePermission,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
                 )
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -204,10 +270,15 @@ fun ZaluxRootScreen(
             navBottom = navBottom,
             dockHeight = dockHeight,
             totalUnread = totalUnread,
+            onRequestStoragePermission = requestStoragePermission,
+            onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
         )
     }
 
-    // Call & Global Toast above everything
     if (state.call != null) {
         LiquidGlassStage(
             glassEnabled = glassEnabled,
@@ -240,12 +311,12 @@ private fun HomeTabsStage(
     navBottom: androidx.compose.ui.unit.Dp,
     dockHeight: androidx.compose.ui.unit.Dp,
     totalUnread: Int,
+    onRequestStoragePermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
     val glassEnabled = state.settings.liquidGlassEnabled
     val selectedTabIndex = MainTab.entries.indexOf(state.activeTab).coerceAtLeast(0)
-
-    val settingsToggleBackdrop = rememberLayerBackdrop()
 
     LiquidGlassStage(
         glassEnabled = glassEnabled,
@@ -261,6 +332,8 @@ private fun HomeTabsStage(
                     selectedThreadId = state.selectedThreadId,
                     searchResults = state.searchResults,
                     searchLoading = state.searchLoading,
+                    vaultStatus = state.vaultStatus,
+                    migrationBannerDismissed = state.vaultMigrationBannerDismissed,
                     dp = dp,
                     topContentPadding = contentTopPad,
                     bottomContentPadding = contentBottomPad,
@@ -273,6 +346,8 @@ private fun HomeTabsStage(
                     onRefresh = { vm.refreshThreads() },
                     onStartSync = { vm.startSync(full = false) },
                     onSearchMessages = { vm.updateSearchQuery(it, "") },
+                    onGrantStorageMigrate = onRequestStoragePermission,
+                    onDismissMigrationBanner = { vm.dismissMigrationBanner() },
                 )
                 MainTab.Contacts -> ContactsScreen(
                     friends = state.friends,
@@ -302,12 +377,20 @@ private fun HomeTabsStage(
                     me = state.me,
                     settings = state.settings,
                     sync = state.sync,
+                    vaultStatus = state.vaultStatus,
+                    vaultBusy = state.vaultBusy,
+                    hasNotificationPermission = state.hasNotificationPermission,
                     dp = dp,
-                    backdrop = settingsToggleBackdrop,
                     topContentPadding = contentTopPad,
                     bottomContentPadding = contentBottomPad,
                     onUpdateSettings = { vm.updateSettings(it) },
                     onSetDisplaySeen = { vm.setDisplaySeen(it) },
+                    onGrantStoragePermission = onRequestStoragePermission,
+                    onExportVault = { vm.exportVaultNow(null) },
+                    onSetVaultPassword = { vm.setVaultPasswordAndBackup(it) },
+                    onRestoreVault = { vm.unlockVault(it) },
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onPreviewRingtone = { uri, isCall -> vm.previewSound(uri, isCall) },
                     onSyncQuick = { vm.startSync(full = false) },
                     onSyncFull = { vm.startSync(full = true) },
                     onSyncCancel = { vm.cancelSync() },
@@ -320,8 +403,7 @@ private fun HomeTabsStage(
             }
         },
         floatingOverlay = { backdrop ->
-
-            // Floating Top Header Pill (genuinely refracts scrolling threads!)
+            // Floating Top Header Pill (genuinely refracts scrolling content underneath!)
             val headerTitle = when (state.activeTab) {
                 MainTab.Chats -> "Tin nhắn"
                 MainTab.Contacts -> "Danh bạ"
@@ -383,16 +465,16 @@ private fun HomeTabsStage(
                 }
             }
 
-            // Authentic Kyant0 LiquidBottomTabs dock
+            // Rewritten single-pass LiquidBottomTabs dock (smooth, bug-free, no wobble)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = if (dp.isWatch) dp.horizontalPad + 4.dp else 20.dp,
-                        end = if (dp.isWatch) dp.horizontalPad + 4.dp else 20.dp,
+                        start = if (dp.isWatch) dp.horizontalPad + 6.dp else 22.dp,
+                        end = if (dp.isWatch) dp.horizontalPad + 6.dp else 22.dp,
                         bottom = navBottom + dp.roundBottomPad + 10.dp,
                     )
-                    .widthIn(max = 380.dp),
+                    .widthIn(max = 360.dp),
             ) {
                 LiquidBottomTabs(
                     selectedTabIndex = { selectedTabIndex },
@@ -412,14 +494,25 @@ private fun HomeTabsStage(
                     )
                     tabs.forEach { (tab, icon, label) ->
                         val active = state.activeTab == tab
-                        val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.78f)
+                        val fg = if (active) colors.accent else colors.textPrimary.copy(alpha = 0.76f)
                         LiquidBottomTab(onClick = { vm.setActiveTab(tab) }) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = fg,
-                                modifier = Modifier.size(if (dp.isWatch) 18.dp else 21.dp),
-                            )
+                            Box {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = fg,
+                                    modifier = Modifier.size(if (dp.isWatch) 18.dp else 21.dp),
+                                )
+                                if (tab == MainTab.Chats && totalUnread > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.unreadBadge),
+                                    )
+                                }
+                            }
                             if (!dp.isWatch) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(

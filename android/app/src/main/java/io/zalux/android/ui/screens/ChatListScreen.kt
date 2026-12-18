@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
@@ -57,6 +58,7 @@ import io.zalux.android.model.SearchMessageResult
 import io.zalux.android.model.SyncState
 import io.zalux.android.model.ThreadFilterTab
 import io.zalux.android.model.ThreadItem
+import io.zalux.android.model.VaultStatus
 import io.zalux.android.ui.glass.FastCard
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
@@ -72,6 +74,8 @@ fun ChatListScreen(
     selectedThreadId: String?,
     searchResults: List<SearchMessageResult>,
     searchLoading: Boolean,
+    vaultStatus: VaultStatus,
+    migrationBannerDismissed: Boolean,
     dp: DisplayProfile,
     topContentPadding: androidx.compose.ui.unit.Dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
@@ -84,6 +88,8 @@ fun ChatListScreen(
     onRefresh: () -> Unit,
     onStartSync: () -> Unit,
     onSearchMessages: (String) -> Unit,
+    onGrantStorageMigrate: () -> Unit,
+    onDismissMigrationBanner: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
     var searchExpanded by remember { mutableStateOf(false) }
@@ -241,6 +247,52 @@ fun ChatListScreen(
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Refresh, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!dp.isWatch && !migrationBannerDismissed && vaultStatus.hasUnmigratedLocalData && !vaultStatus.hasPermission) {
+            item(key = "vault_migrate_banner", contentType = "vault_banner") {
+                FastCard(
+                    shape = RoundedRectangle(18.dp),
+                    surfaceColor = colors.accentSoft.copy(alpha = 0.78f),
+                    borderColor = colors.accent.copy(alpha = 0.45f),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Lock, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Di chuyển dữ liệu ra ngoài Android/data",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = onDismissMigrationBanner, modifier = Modifier.size(24.dp)) {
+                                Icon(Icons.Rounded.Close, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            "Cấp quyền bộ nhớ để Zalux tự động đóng gói Vault mã hoá vào Documents/Zalux (giữ nguyên phiên & lịch sử chat khi gỡ cài lại).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                        FastCard(
+                            shape = Capsule(),
+                            surfaceColor = colors.accent,
+                            borderColor = colors.accent,
+                            onClick = onGrantStorageMigrate,
+                        ) {
+                            Text(
+                                "Cấp quyền & Tự động di chuyển",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
                         }
                     }
                 }

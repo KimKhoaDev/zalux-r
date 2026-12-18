@@ -2790,6 +2790,13 @@ impl Db {
         }
     }
 
+    /// Đẩy toàn bộ dữ liệu từ WAL sang tệp DB chính (`TRUNCATE`) trước khi đóng gói Vault.
+    pub fn checkpoint(&self) {
+        if let Ok(conn) = self.lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
     /// Thực thi truy vấn chỉ đọc UI trên kết nối WAL read-only riêng (`read_conn`).
     /// Fallback về writer connection cho DB trong RAM (`switch_to_empty`).
     pub fn with_read<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> Result<T, String> {

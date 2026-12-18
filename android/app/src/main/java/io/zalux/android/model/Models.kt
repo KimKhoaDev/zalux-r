@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 enum class AppScreen {
     Booting,
+    VaultUnlock,
     Login,
     Main,
 }
@@ -40,6 +41,17 @@ enum class ThemePref {
     Light,
     PureOled,
 }
+
+@Immutable
+data class VaultStatus(
+    val hasPermission: Boolean = false,
+    val vaultExists: Boolean = false,
+    val vaultPath: String = "",
+    val vaultSizeBytes: Long = 0L,
+    val lastUpdatedMs: Long = 0L,
+    val passwordProtected: Boolean = false,
+    val hasUnmigratedLocalData: Boolean = false,
+)
 
 @Immutable
 data class ThreadItem(
@@ -273,6 +285,13 @@ data class UiSettings(
     val liquidGlassEnabled: Boolean = true,
     val showHiddenChats: Boolean = false,
     val displaySeen: Boolean? = null,
+    val notificationsEnabled: Boolean = true,
+    val messageSoundEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
+    val callRingtoneEnabled: Boolean = true,
+    val keepAliveServiceEnabled: Boolean = true,
+    val messageRingtoneUri: String = "",
+    val callRingtoneUri: String = "",
 )
 
 object JsonParsers {

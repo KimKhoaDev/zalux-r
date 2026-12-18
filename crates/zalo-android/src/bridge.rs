@@ -223,7 +223,7 @@ impl BridgeCore {
                 Ok(_) => {
                     let items = self
                         .core
-                        .history_local(thread_id, None, None, 50)
+                        .history_local(thread_id, None, None, 30)
                         .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
                         .unwrap_or_default();
                     json!({ "ok": true, "messages": items })
@@ -239,7 +239,7 @@ impl BridgeCore {
                 Ok(_) => {
                     let items = self
                         .core
-                        .history_local(thread_id, None, None, 50)
+                        .history_local(thread_id, None, None, 30)
                         .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
                         .unwrap_or_default();
                     json!({ "ok": true, "messages": items })
@@ -265,7 +265,7 @@ impl BridgeCore {
                 Ok(_) => {
                     let items = self
                         .core
-                        .history_local(thread_id, None, None, 50)
+                        .history_local(thread_id, None, None, 30)
                         .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
                         .unwrap_or_default();
                     json!({ "ok": true, "messages": items })
@@ -281,7 +281,7 @@ impl BridgeCore {
                 Ok(_) => {
                     let items = self
                         .core
-                        .history_local(thread_id, None, None, 50)
+                        .history_local(thread_id, None, None, 30)
                         .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
                         .unwrap_or_default();
                     json!({ "ok": true, "messages": items })
@@ -307,7 +307,7 @@ impl BridgeCore {
                 Ok(_) => {
                     let items = self
                         .core
-                        .history_local(thread_id, None, None, 50)
+                        .history_local(thread_id, None, None, 30)
                         .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
                         .unwrap_or_default();
                     json!({ "ok": true, "messages": items })
@@ -756,6 +756,11 @@ impl BridgeCore {
 
     pub fn shrink_memory(&self) {
         self.core.db.shrink_memory();
+    }
+
+    pub fn checkpoint_db(&self) -> Value {
+        self.core.db.checkpoint();
+        ok_json()
     }
 
     fn build_local_threads(&self) -> Vec<Value> {

@@ -1,8 +1,10 @@
 package io.zalux.android.viewmodel
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -30,7 +32,11 @@ import io.zalux.android.model.ThreadFilterTab
 import io.zalux.android.model.ThreadItem
 import io.zalux.android.model.UiSettings
 import io.zalux.android.model.UserProfileData
+import io.zalux.android.model.VaultStatus
 import io.zalux.android.model.WatchModePref
+import io.zalux.android.notify.NotificationHelper
+import io.zalux.android.notify.ZaluxKeepAliveService
+import io.zalux.android.storage.VaultStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,6 +57,11 @@ data class ZaluxUiState(
     val activeTab: MainTab = MainTab.Chats,
     val threadFilterTab: ThreadFilterTab = ThreadFilterTab.All,
     val settings: UiSettings = UiSettings(),
+    val vaultStatus: VaultStatus = VaultStatus(),
+    val vaultBusy: Boolean = false,
+    val vaultUnlockError: String? = null,
+    val vaultMigrationBannerDismissed: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
     val me: MeProfile = MeProfile(),
     val qr: QrState = QrState(),
     val threads: List<ThreadItem> = emptyList(),
@@ -91,7 +102,12 @@ data class ZaluxUiState(
 class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("zalux_ui_prefs", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(ZaluxUiState(settings = loadSettings()))
+    private val _state = MutableStateFlow(
+        ZaluxUiState(
+            settings = loadSettings(application),
+            hasNotificationPermission = NotificationHelper.hasNotificationPermission(application),
+        )
+    )
     val state: StateFlow<ZaluxUiState> = _state.asStateFlow()
 
     private var periodicJob: Job? = null
@@ -100,6 +116,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var lastSyncThreadReloadMs: Long = 0L
     private var seenFirstSyncChunk: Boolean = false
+
+    @Volatile
+    private var appInForeground: Boolean = true
+
+    @Volatile
+    private var sessionVaultPassword: String? = null
 
     private val callback = object : EventCallback {
         override fun onEvent(event: String, payloadJson: String) {
@@ -110,15 +132,23 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        PhotoCache.init(application)
+        NotificationHelper.ensureChannels(application)
+        sessionVaultPassword = prefs.getString("vault_pass_cache", null)
         boot()
     }
 
     override fun onCleared() {
         VoicePlayer.stop()
+        NotificationHelper.stopCallRinging(getApplication())
         super.onCleared()
     }
 
-    private fun loadSettings(): UiSettings {
+    private fun loadSettings(app: Application): UiSettings {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val defaultGlass = !isLowRam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
         return UiSettings(
             themePref = runCatching {
                 ThemePref.valueOf(prefs.getString("theme_pref", ThemePref.Auto.name)!!)
@@ -129,8 +159,19 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             roundInsetPref = runCatching {
                 RoundInsetPref.valueOf(prefs.getString("round_pref", RoundInsetPref.Auto.name)!!)
             }.getOrDefault(RoundInsetPref.Auto),
-            liquidGlassEnabled = prefs.getBoolean("liquid_glass", true),
+            liquidGlassEnabled = if (prefs.contains("liquid_glass")) {
+                prefs.getBoolean("liquid_glass", defaultGlass)
+            } else {
+                defaultGlass
+            },
             showHiddenChats = prefs.getBoolean("show_hidden", false),
+            notificationsEnabled = prefs.getBoolean("notif_enabled", true),
+            messageSoundEnabled = prefs.getBoolean("msg_sound_enabled", true),
+            vibrationEnabled = prefs.getBoolean("vibration_enabled", true),
+            callRingtoneEnabled = prefs.getBoolean("call_ringtone_enabled", true),
+            keepAliveServiceEnabled = prefs.getBoolean("keep_alive_service", true),
+            messageRingtoneUri = prefs.getString("msg_ringtone_uri", "") ?: "",
+            callRingtoneUri = prefs.getString("call_ringtone_uri", "") ?: "",
         )
     }
 
@@ -141,6 +182,13 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             .putString("round_pref", s.roundInsetPref.name)
             .putBoolean("liquid_glass", s.liquidGlassEnabled)
             .putBoolean("show_hidden", s.showHiddenChats)
+            .putBoolean("notif_enabled", s.notificationsEnabled)
+            .putBoolean("msg_sound_enabled", s.messageSoundEnabled)
+            .putBoolean("vibration_enabled", s.vibrationEnabled)
+            .putBoolean("call_ringtone_enabled", s.callRingtoneEnabled)
+            .putBoolean("keep_alive_service", s.keepAliveServiceEnabled)
+            .putString("msg_ringtone_uri", s.messageRingtoneUri)
+            .putString("call_ringtone_uri", s.callRingtoneUri)
             .apply()
     }
 
@@ -150,32 +198,208 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             saveSettings(next)
             cur.copy(settings = next)
         }
+        syncKeepAliveService()
+    }
+
+    private fun syncKeepAliveService() {
+        val app = getApplication<Application>()
+        val s = _state.value
+        if (s.screen == AppScreen.Main && s.settings.notificationsEnabled && s.settings.keepAliveServiceEnabled) {
+            ZaluxKeepAliveService.start(app)
+        } else {
+            ZaluxKeepAliveService.stop(app)
+        }
+    }
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        appInForeground = inForeground
+        val app = getApplication<Application>()
+        refreshPermissionAndVaultStatus()
+        if (!inForeground && _state.value.screen == AppScreen.Main) {
+            viewModelScope.launch {
+                if (VaultStorage.needsAutoMigration(app)) {
+                    VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+                    refreshVaultStatus()
+                }
+            }
+        }
+    }
+
+    fun refreshPermissionAndVaultStatus() {
+        val app = getApplication<Application>()
+        _state.update {
+            it.copy(
+                vaultStatus = VaultStorage.getStatus(app),
+                hasNotificationPermission = NotificationHelper.hasNotificationPermission(app),
+            )
+        }
+        if (_state.value.screen == AppScreen.VaultUnlock &&
+            VaultStorage.hasStoragePermission(app) &&
+            VaultStorage.peekVaultMode() == VaultStorage.MODE_DEVICE_KEY.toInt()
+        ) {
+            unlockVault(null)
+        }
+        if (_state.value.screen == AppScreen.Main && VaultStorage.needsAutoMigration(app)) {
+            viewModelScope.launch {
+                val res = VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+                refreshVaultStatus()
+                if (res.isSuccess) {
+                    showToast("Đã tự động di chuyển & mã hoá dữ liệu ra Vault")
+                }
+            }
+        }
+    }
+
+    fun dismissMigrationBanner() {
+        _state.update { it.copy(vaultMigrationBannerDismissed = true) }
+    }
+
+    fun refreshVaultStatus() {
+        _state.update { it.copy(vaultStatus = VaultStorage.getStatus(getApplication())) }
     }
 
     private fun boot() {
         viewModelScope.launch {
-            val dataDir = getApplication<Application>().filesDir.absolutePath
-            val initObj = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeInit(dataDir, callback))
-            }
-            if (!initObj.optBoolean("ok", false)) {
-                _state.update {
-                    it.copy(bootError = initObj.optString("error", "Không thể khởi tạo Zalux"))
+            val app = getApplication<Application>()
+            refreshVaultStatus()
+
+            // Fresh reinstall restore path: if internal filesDir is empty, check external encrypted Vault
+            if (!VaultStorage.hasLocalData(app) &&
+                VaultStorage.hasStoragePermission(app) &&
+                VaultStorage.hasExternalVault()
+            ) {
+                val mode = VaultStorage.peekVaultMode()
+                if (mode == VaultStorage.MODE_USER_PASSWORD.toInt()) {
+                    _state.update { it.copy(screen = AppScreen.VaultUnlock, vaultUnlockError = null) }
+                    return@launch
+                } else if (mode == VaultStorage.MODE_DEVICE_KEY.toInt()) {
+                    val res = VaultStorage.importVault(app, null)
+                    if (res.isSuccess) {
+                        showToast("Đã tự động khôi phục dữ liệu từ Vault!")
+                    } else {
+                        _state.update {
+                            it.copy(
+                                screen = AppScreen.VaultUnlock,
+                                vaultUnlockError = "Không tự giải mã được với khoá thiết bị. Nhập mật khẩu Vault (nếu có) hoặc bỏ qua.",
+                            )
+                        }
+                        return@launch
+                    }
                 }
-                return@launch
             }
-            val restoreObj = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeRestore())
-            }
-            val loggedIn = restoreObj.optBoolean("logged_in", false)
-            val uid = restoreObj.optString("uid", "")
-            if (loggedIn) {
-                enterMainScreen(uid, autoSync = false)
+
+            finishNativeInitAndRestore()
+        }
+    }
+
+    fun unlockVault(password: String?) {
+        val app = getApplication<Application>()
+        _state.update { it.copy(vaultBusy = true, vaultUnlockError = null) }
+        viewModelScope.launch {
+            val res = VaultStorage.importVault(app, password?.trim())
+            if (res.isSuccess) {
+                if (!password.isNullOrBlank()) {
+                    sessionVaultPassword = password.trim()
+                    prefs.edit().putString("vault_pass_cache", sessionVaultPassword).apply()
+                }
+                _state.update { it.copy(vaultBusy = false, screen = AppScreen.Booting) }
+                showToast("Đã giải mã & khôi phục dữ liệu Vault!")
+                finishNativeInitAndRestore()
             } else {
-                _state.update { it.copy(screen = AppScreen.Login) }
-                startQr()
+                _state.update {
+                    it.copy(
+                        vaultBusy = false,
+                        vaultUnlockError = res.exceptionOrNull()?.message ?: "Sai mật khẩu hoặc không giải mã được Vault",
+                    )
+                }
             }
         }
+    }
+
+    fun skipVaultUnlock() {
+        viewModelScope.launch {
+            _state.update { it.copy(screen = AppScreen.Booting, vaultUnlockError = null) }
+            finishNativeInitAndRestore()
+        }
+    }
+
+    private suspend fun finishNativeInitAndRestore() {
+        val app = getApplication<Application>()
+        val dataDir = app.filesDir.absolutePath
+        val initObj = withContext(Dispatchers.IO) {
+            parseObj(ZaloBridge.nativeInit(dataDir, callback))
+        }
+        if (!initObj.optBoolean("ok", false)) {
+            _state.update {
+                it.copy(bootError = initObj.optString("error", "Không thể khởi tạo Zalux"))
+            }
+            return
+        }
+        val restoreObj = withContext(Dispatchers.IO) {
+            parseObj(ZaloBridge.nativeRestore())
+        }
+        val loggedIn = restoreObj.optBoolean("logged_in", false)
+        val uid = restoreObj.optString("uid", "")
+        if (loggedIn) {
+            // Auto-migrate local data -> external encrypted Vault on update if missing/outdated
+            if (VaultStorage.needsAutoMigration(app)) {
+                launchAutoMigration()
+            }
+            enterMainScreen(uid, autoSync = false)
+        } else {
+            _state.update { it.copy(screen = AppScreen.Login) }
+            startQr()
+        }
+    }
+
+    private fun launchAutoMigration() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val res = VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+            refreshVaultStatus()
+            if (res.isSuccess) {
+                showToast("Đã tự động sao lưu dữ liệu ra Vault bảo mật")
+            }
+        }
+    }
+
+    fun exportVaultNow(newPassword: String?) {
+        val app = getApplication<Application>()
+        val clean = newPassword?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean != null) {
+            sessionVaultPassword = clean
+            prefs.edit().putString("vault_pass_cache", clean).apply()
+        }
+        _state.update { it.copy(vaultBusy = true) }
+        viewModelScope.launch {
+            val res = VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+            _state.update { it.copy(vaultBusy = false) }
+            refreshVaultStatus()
+            if (res.isSuccess) {
+                showToast("Đã sao lưu Vault mã hoá vào Documents/Zalux!")
+            } else {
+                showToast("Lỗi sao lưu Vault: ${res.exceptionOrNull()?.message ?: ""}")
+            }
+        }
+    }
+
+    fun setVaultPasswordAndBackup(password: String) {
+        val clean = password.trim()
+        sessionVaultPassword = clean.takeIf { it.isNotEmpty() }
+        if (sessionVaultPassword != null) {
+            prefs.edit().putString("vault_pass_cache", sessionVaultPassword).apply()
+        } else {
+            prefs.edit().remove("vault_pass_cache").apply()
+        }
+        exportVaultNow(clean)
+    }
+
+    fun previewSound(uri: String, isCall: Boolean) {
+        NotificationHelper.previewRingtone(getApplication(), uri, isCall)
+    }
+
+    fun getRingtoneLabel(uri: String, isCall: Boolean): String {
+        return NotificationHelper.getRingtoneTitle(getApplication(), uri, isCall)
     }
 
     private fun enterMainScreen(uid: String, autoSync: Boolean) {
@@ -196,12 +420,14 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
+        syncKeepAliveService()
         startPeriodicRefresh()
         viewModelScope.launch {
             loadLocalThreads()
             loadOwnProfile()
             refreshThreads()
             loadDisplaySeen()
+            refreshVaultStatus()
         }
     }
 
@@ -252,11 +478,20 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveQrPhoto(base64: String) {
+        viewModelScope.launch {
+            val res = PhotoCache.saveQrToGallery(getApplication(), base64)
+            showToast(res.getOrElse { "Lỗi lưu QR: ${it.message}" })
+        }
+    }
+
     fun setActiveTab(tab: MainTab) {
         _state.update { it.copy(activeTab = tab) }
         if (tab == MainTab.Contacts) {
             if (_state.value.friends.isEmpty()) loadFriends(force = false)
             if (_state.value.friendRequests.isEmpty()) loadFriendRequests()
+        } else if (tab == MainTab.Settings) {
+            refreshPermissionAndVaultStatus()
         }
     }
 
@@ -294,7 +529,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleLocalThreadsReload() {
         localThreadsDebounceJob?.cancel()
         localThreadsDebounceJob = viewModelScope.launch {
-            delay(250L)
+            delay(220L)
             loadLocalThreads()
         }
     }
@@ -336,12 +571,14 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openThread(threadId: String) {
         VoicePlayer.stop()
+        NotificationHelper.cancelThreadNotification(getApplication(), threadId)
         _state.update { cur ->
+            val switching = cur.selectedThreadId != threadId
             cur.copy(
                 selectedThreadId = threadId,
-                messages = if (cur.selectedThreadId == threadId) cur.messages else emptyList(),
-                messagesLoading = true,
-                pinnedMessages = if (cur.selectedThreadId == threadId) cur.pinnedMessages else emptyList(),
+                messages = if (switching) emptyList() else cur.messages,
+                messagesLoading = switching || cur.messages.isEmpty(),
+                pinnedMessages = if (switching) emptyList() else cur.pinnedMessages,
                 replyTo = null,
                 actionMessage = null,
                 typingThreadId = null,
@@ -351,17 +588,18 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val localMsgs = withContext(Dispatchers.IO) {
-                val obj = parseObj(ZaloBridge.nativeHistoryLocal(threadId, 0L, 60))
+                val obj = parseObj(ZaloBridge.nativeHistoryLocal(threadId, 0L, 40))
                 withContext(Dispatchers.Default) {
                     JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
             }
             if (_state.value.selectedThreadId == threadId && localMsgs.isNotEmpty()) {
                 _state.update { cur ->
+                    val changed = cur.messages != localMsgs
                     cur.copy(
-                        messages = localMsgs,
+                        messages = if (changed) localMsgs else cur.messages,
                         messagesLoading = false,
-                        scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+                        scrollToBottomNonce = if (changed) cur.scrollToBottomNonce + 1 else cur.scrollToBottomNonce,
                     )
                 }
             }
@@ -371,7 +609,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val (remoteMsgs, ok) = withContext(Dispatchers.IO) {
-                val obj = parseObj(ZaloBridge.nativeHistoryRemote(threadId, 0L, 60))
+                val obj = parseObj(ZaloBridge.nativeHistoryRemote(threadId, 0L, 40))
                 val parsed = withContext(Dispatchers.Default) {
                     JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
@@ -379,10 +617,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (_state.value.selectedThreadId == threadId) {
                 _state.update { cur ->
+                    val candidate = if (remoteMsgs.isNotEmpty() || ok) remoteMsgs else cur.messages
+                    val changed = candidate != cur.messages
                     cur.copy(
-                        messages = if (remoteMsgs.isNotEmpty() || ok) remoteMsgs else cur.messages,
+                        messages = if (changed) candidate else cur.messages,
                         messagesLoading = false,
-                        scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+                        scrollToBottomNonce = if (changed) cur.scrollToBottomNonce + 1 else cur.scrollToBottomNonce,
                     )
                 }
                 loadPinnedMessages(threadId)
@@ -414,7 +654,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(loadingOlder = true) }
         viewModelScope.launch {
             val older = withContext(Dispatchers.IO) {
-                val obj = parseObj(ZaloBridge.nativeHistoryRemote(tid, firstTs, 50))
+                val obj = parseObj(ZaloBridge.nativeHistoryRemote(tid, firstTs, 40))
                 withContext(Dispatchers.Default) {
                     JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
@@ -455,7 +695,6 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             ""
         }
 
-        // Optimistic immediate append
         val optimistic = MessageItem(
             msgId = "",
             cliId = tempCliId,
@@ -848,7 +1087,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         _state.update { it.copy(searchLoading = true) }
         searchJob = viewModelScope.launch {
-            delay(220L)
+            delay(200L)
             val results = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeSearchMessages(threadIdOnly, query.trim(), 40))
                 withContext(Dispatchers.Default) {
@@ -1046,6 +1285,8 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun logout(wipe: Boolean = true) {
         periodicJob?.cancel()
         VoicePlayer.stop()
+        NotificationHelper.stopCallRinging(getApplication())
+        ZaluxKeepAliveService.stop(getApplication())
         viewModelScope.launch {
             withContext(Dispatchers.IO) { ZaloBridge.nativeLogout(wipe) }
             PhotoCache.clear()
@@ -1072,6 +1313,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun callAccept() {
         val c = _state.value.call ?: return
+        NotificationHelper.stopCallRinging(getApplication())
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 parseObj(ZaloBridge.nativeCallAccept(c.callId, c.isGroup))
@@ -1084,6 +1326,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun callDecline() {
         val c = _state.value.call ?: return
+        NotificationHelper.stopCallRinging(getApplication())
         _state.update { it.copy(call = null) }
         viewModelScope.launch(Dispatchers.IO) {
             ZaloBridge.nativeCallDecline(c.callId, c.isGroup)
@@ -1092,6 +1335,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun callHangup() {
         val c = _state.value.call ?: return
+        NotificationHelper.stopCallRinging(getApplication())
         _state.update { it.copy(call = null) }
         viewModelScope.launch(Dispatchers.IO) {
             ZaloBridge.nativeCallHangup(c.isGroup)
@@ -1177,6 +1421,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             "login-complete" -> {
                 val uid = p.optString("uid", "")
                 enterMainScreen(uid, autoSync = true)
+                val app = getApplication<Application>()
+                if (VaultStorage.hasStoragePermission(app)) {
+                    delay(1_200L)
+                    VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+                    refreshVaultStatus()
+                }
             }
 
             "sync-progress" -> {
@@ -1223,9 +1473,10 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     "message" -> {
                         val activeTid = _state.value.selectedThreadId
+                        val formattedObj = p.optJSONObject("formatted") ?: p
+                        val incoming = JsonParsers.parseMessage(formattedObj)
+
                         if (tid.isNotEmpty() && activeTid == tid) {
-                            val formattedObj = p.optJSONObject("formatted") ?: p
-                            val incoming = JsonParsers.parseMessage(formattedObj)
                             _state.update { cur ->
                                 val exists = cur.messages.any {
                                     (incoming.msgId.isNotEmpty() && it.msgId == incoming.msgId) ||
@@ -1239,7 +1490,6 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                                         typingThreadId = null,
                                     )
                                 } else {
-                                    // Also replace optimistic temp bubble with same text from me
                                     val filtered = if (incoming.fromMe) {
                                         val idx = cur.messages.indexOfLast {
                                             it.sending && it.fromMe && it.text == incoming.text
@@ -1255,8 +1505,42 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                                     )
                                 }
                             }
-                            withContext(Dispatchers.IO) { ZaloBridge.nativeMarkRead(tid) }
+                            if (appInForeground) {
+                                withContext(Dispatchers.IO) { ZaloBridge.nativeMarkRead(tid) }
+                            }
                         }
+
+                        // Trigger notification & sound for incoming messages when in background or other chat
+                        val curState = _state.value
+                        val thread = curState.threads.find { it.id == tid }
+                        if (!incoming.fromMe &&
+                            !incoming.isSystem &&
+                            (thread?.muted != true) &&
+                            (!appInForeground || activeTid != tid)
+                        ) {
+                            val title = thread?.name ?: incoming.sender.ifBlank { "Zalo" }
+                            val preview = incoming.text.ifBlank {
+                                when (incoming.kind) {
+                                    "photo" -> "[Hình ảnh]"
+                                    "video" -> "[Video]"
+                                    "sticker" -> "[Sticker]"
+                                    "voice" -> "[Tin nhắn thoại]"
+                                    "file" -> "[Tệp] ${incoming.fileName}".trim()
+                                    "location" -> "[Vị trí]"
+                                    "poll" -> "[Bình chọn]"
+                                    else -> "[Tin nhắn mới]"
+                                }
+                            }
+                            NotificationHelper.showMessageNotification(
+                                context = getApplication(),
+                                threadId = tid,
+                                title = title,
+                                body = preview,
+                                settings = curState.settings,
+                                appInForeground = appInForeground,
+                            )
+                        }
+
                         scheduleLocalThreadsReload()
                     }
                     "reaction", "recall", "delete", "retime", "clear_unread" -> {
@@ -1275,7 +1559,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun reloadActiveHistoryFromLocal(tid: String) {
         val items = withContext(Dispatchers.IO) {
-            val localRes = parseObj(ZaloBridge.nativeHistoryLocal(tid, 0L, 60))
+            val localRes = parseObj(ZaloBridge.nativeHistoryLocal(tid, 0L, 40))
             withContext(Dispatchers.Default) {
                 JsonParsers.parseMessages(localRes.optJSONArray("messages"))
             }
@@ -1288,7 +1572,9 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private fun applyCallState(v: JSONObject, isGroup: Boolean) {
         val st = v.optString("state", v.optString("status", ""))
         val low = st.lowercase()
+        val app = getApplication<Application>()
         if (low in setOf("ended", "idle", "declined", "missed", "cancelled", "failed")) {
+            NotificationHelper.stopCallRinging(app)
             _state.update { it.copy(call = null) }
             return
         }
@@ -1303,20 +1589,23 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         val video = v.optBoolean("video", false)
         val prev = _state.value.call
 
-        _state.update {
-            it.copy(
-                call = CallOverlay(
-                    isGroup = isGroup,
-                    incoming = incoming,
-                    callId = callId,
-                    peerId = peerId,
-                    peerName = peerName,
-                    status = st.ifBlank { "Đang kết nối..." },
-                    video = video,
-                    muted = prev?.muted ?: false,
-                    speakerOff = prev?.speakerOff ?: false,
-                )
-            )
+        val overlay = CallOverlay(
+            isGroup = isGroup,
+            incoming = incoming,
+            callId = callId,
+            peerId = peerId,
+            peerName = peerName,
+            status = st.ifBlank { "Đang kết nối..." },
+            video = video,
+            muted = prev?.muted ?: false,
+            speakerOff = prev?.speakerOff ?: false,
+        )
+        _state.update { it.copy(call = overlay) }
+
+        if (incoming && low == "ringing") {
+            NotificationHelper.startCallRinging(app, overlay, _state.value.settings)
+        } else {
+            NotificationHelper.stopCallRinging(app)
         }
     }
 

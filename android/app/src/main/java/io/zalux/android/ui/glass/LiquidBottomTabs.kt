@@ -2,10 +2,10 @@ package io.zalux.android.ui.glass
 
 import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,49 +19,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastCoerceIn
-import androidx.compose.ui.util.fastRoundToInt
-import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.colorFilter
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.sign
 
 /**
- * Authentic Kyant0 LiquidBottomTabs with combined backdrop refraction, damped drag pill,
- * chromatic aberration on drag/scale, and interactive specular highlight.
+ * Clean, single-pass LiquidBottomTabs with genuine Kyant0 backdrop refraction behind
+ * the dock, smooth GPU-accelerated pill sliding, and zero wobble or tap interception.
  */
 @Composable
 fun LiquidBottomTabs(
@@ -70,249 +53,126 @@ fun LiquidBottomTabs(
     backdrop: Backdrop,
     tabsCount: Int,
     modifier: Modifier = Modifier,
-    height: Dp = 62.dp,
+    height: Dp = 58.dp,
     glassEnabled: Boolean = true,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable RowScope.() -> Unit,
 ) {
+    val count = tabsCount.coerceAtLeast(1)
+    val idx = selectedTabIndex().coerceIn(0, count - 1)
     val liveGlass = canUseLiveGlass(glassEnabled)
-    val accentColor = if (isDarkTheme) Color(0xFF1A8CFF) else Color(0xFF0068FF)
-    val containerColor =
-        if (isDarkTheme) Color(0xFF1B2332).copy(alpha = 0.56f)
-        else Color(0xFFFAFAFA).copy(alpha = 0.58f)
-
-    if (!liveGlass) {
-        // Lightweight high-FPS fallback for Android 7–11 or when user toggles glass off
-        BoxWithConstraints(
-            modifier = modifier
-                .clip(Capsule())
-                .background(containerColor)
-                .border(0.75.dp, Color.White.copy(alpha = if (isDarkTheme) 0.16f else 0.72f), Capsule())
-                .height(height)
-                .fillMaxWidth()
-                .padding(4.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val tabWidth = maxWidth / tabsCount.coerceAtLeast(1)
-            val idx = selectedTabIndex().coerceIn(0, (tabsCount - 1).coerceAtLeast(0))
-            val pillOffset = remember { Animatable(idx.toFloat()) }
-            LaunchedEffect(idx) {
-                pillOffset.animateTo(idx.toFloat(), spring(0.78f, 480f))
-            }
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = (tabWidth * pillOffset.value).toPx()
-                    }
-                    .size(tabWidth, height - 8.dp)
-                    .clip(Capsule())
-                    .background(
-                        if (isDarkTheme) Color.White.copy(alpha = 0.12f)
-                        else Color.Black.copy(alpha = 0.08f)
-                    )
-            )
-            Row(modifier = Modifier.fillMaxWidth().height(height - 8.dp)) {
-                CompositionLocalProvider(LocalLiquidBottomTabScale provides { 1f }) {
-                    content()
-                }
-            }
-        }
-        return
-    }
-
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val density = LocalDensity.current
-    val scaleFactor = remember { { 1f } }
 
-    val layerBackdrop = rememberLayerBackdrop()
+    val containerColor = if (isDarkTheme) {
+        Color(0xFF141D2E).copy(alpha = if (liveGlass) 0.60f else 0.90f)
+    } else {
+        Color(0xFFF9FBFF).copy(alpha = if (liveGlass) 0.72f else 0.94f)
+    }
+    val pillFill = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color(0xFF0068FF).copy(alpha = 0.11f)
+    }
+    val pillBorder = if (isDarkTheme) {
+        Color.White.copy(alpha = 0.20f)
+    } else {
+        Color(0xFF0068FF).copy(alpha = 0.22f)
+    }
+
+    val pillPos = remember { Animatable(idx.toFloat()) }
+    LaunchedEffect(idx) {
+        pillPos.animateTo(
+            targetValue = idx.toFloat(),
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 580f),
+        )
+    }
+
+    var dragAccum by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(
-        modifier = modifier,
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val tabWidth = with(density) {
-            (constraints.maxWidth.toFloat() - 8f.dp.toPx()) / tabsCount.coerceAtLeast(1)
-        }
-        val offsetAnimation = remember { Animatable(0f) }
-        val coroutineScope = rememberCoroutineScope()
-
-        var currentIndex by remember {
-            mutableIntStateOf(selectedTabIndex().coerceIn(0, (tabsCount - 1).coerceAtLeast(0)))
-        }
-        val dampedDragAnimation = remember(coroutineScope, tabsCount, tabWidth) {
-            DampedDragAnimation(
-                animationScope = coroutineScope,
-                initialValue = currentIndex.toFloat(),
-                valueRange = 0f..(tabsCount - 1).coerceAtLeast(1).toFloat(),
-                visibilityThreshold = 0.001f,
-                initialScale = 1f,
-                pressedScale = 76f / 56f,
-                onDragStarted = {},
-                onDragStopped = {
-                    val targetIndex = targetValue.fastRoundToInt().fastCoerceIn(0, tabsCount - 1)
-                    currentIndex = targetIndex
-                    animateToValue(targetIndex.toFloat())
-                    coroutineScope.launch {
-                        offsetAnimation.animateTo(0f, spring(1f, 400f, 0.5f))
-                    }
-                    onTabSelected(targetIndex)
-                },
-                onDrag = { _, dragAmount ->
-                    updateValue(
-                        (targetValue + dragAmount.x / tabWidth.coerceAtLeast(1f) * if (isRtl) -1f else 1f)
-                            .fastCoerceIn(0f, (tabsCount - 1).toFloat())
-                    )
-                    coroutineScope.launch {
-                        offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x)
-                    }
-                },
-            )
-        }
-
-        LaunchedEffect(selectedTabIndex()) {
-            val externalIndex = selectedTabIndex().coerceIn(0, (tabsCount - 1).coerceAtLeast(0))
-            if (externalIndex != currentIndex) {
-                currentIndex = externalIndex
-                dampedDragAnimation.animateToValue(externalIndex.toFloat())
-            }
-        }
-
-        val interactiveHighlight = remember(coroutineScope, dampedDragAnimation, tabWidth) {
-            InteractiveHighlight(
-                animationScope = coroutineScope,
-                position = { size, offset ->
-                    Offset(
-                        (dampedDragAnimation.value + 0.5f) * tabWidth + offset.x * 0.1f,
-                        size.height / 2f,
-                    )
-                },
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .graphicsLayer {
-                    val offset = offsetAnimation.value
-                    val maxOverscroll = 6f.dp.toPx()
-                    translationX =
-                        if (abs(offset) < 1f) 0f
-                        else sign(offset) * maxOverscroll * (1f - 1f / (1f + abs(offset) / 60f))
-                }
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { Capsule() },
-                    effects = {
-                        vibrancy()
-                        blur(10f.dp.toPx())
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            lens(20f.dp.toPx(), 20f.dp.toPx())
-                        }
-                    },
-                    layerBlock = {
-                        val progress = dampedDragAnimation.pressProgress
-                        val scale = lerp(1f, 1f + 2f.dp.toPx() / size.width.coerceAtLeast(1f), progress)
-                        scaleX = scale
-                        scaleY = scale
-                    },
-                    onDrawSurface = { drawRect(containerColor) },
-                )
-                .then(interactiveHighlight.drawHighlightModifier)
-                .height(height)
-                .fillMaxWidth()
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = {
-                CompositionLocalProvider(LocalLiquidBottomTabScale provides scaleFactor) {
-                    content()
-                }
-            },
-        )
-
-        // Bright active layer recorded into layerBackdrop so the floating lens magnifies active tint
-        CompositionLocalProvider(LocalLiquidBottomTabScale provides { 1.1f }) {
-            Row(
-                modifier = Modifier
-                    .alpha(0f)
-                    .layerBackdrop(layerBackdrop)
-                    .drawBackdrop(
+        modifier = modifier
+            .then(
+                if (liveGlass) {
+                    Modifier.drawBackdrop(
                         backdrop = backdrop,
                         shape = { Capsule() },
-                        highlight = {
-                            val progress = dampedDragAnimation.pressProgress
-                            Highlight.Default.copy(alpha = progress)
+                        highlight = { Highlight.Default.copy(alpha = 0.62f) },
+                        shadow = {
+                            Shadow(
+                                radius = 14.dp,
+                                color = Color.Black.copy(alpha = if (isDarkTheme) 0.36f else 0.14f),
+                            )
                         },
                         effects = {
-                            val matrix = ColorMatrix().apply { setToSaturation(2f) }
-                            colorFilter(ColorFilter.colorMatrix(matrix))
+                            vibrancy()
+                            blur(12.dp.toPx())
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                lens(12.dp.toPx(), 18.dp.toPx())
+                            }
                         },
                         onDrawSurface = { drawRect(containerColor) },
                     )
-                    .height(height - 8.dp)
+                } else {
+                    Modifier
+                        .clip(Capsule())
+                        .background(containerColor)
+                        .border(
+                            0.75.dp,
+                            Color.White.copy(alpha = if (isDarkTheme) 0.16f else 0.72f),
+                            Capsule(),
+                        )
+                }
+            )
+            .pointerInput(count, idx) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onDragEnd = {
+                        val threshold = size.width / (count * 2.2f)
+                        if (dragAccum > threshold && idx < count - 1) {
+                            onTabSelected(idx + 1)
+                        } else if (dragAccum < -threshold && idx > 0) {
+                            onTabSelected(idx - 1)
+                        }
+                        dragAccum = 0f
+                    },
+                    onDragCancel = { dragAccum = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragAccum += if (isRtl) -dragAmount else dragAmount
+                    },
+                )
+            }
+            .height(height)
+            .fillMaxWidth()
+            .padding(4.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val innerWidthPx = with(density) { (maxWidth - 0.dp).toPx() }.coerceAtLeast(1f)
+        val tabWidthDp = maxWidth / count
+        val tabWidthPx = innerWidthPx / count
+
+        // Smooth active pill indicator behind tabs
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    val x = (pillPos.value * tabWidthPx).coerceIn(0f, (count - 1) * tabWidthPx)
+                    translationX = if (isRtl) -x else x
+                }
+                .size(tabWidthDp, height - 8.dp)
+                .clip(Capsule())
+                .background(pillFill)
+                .border(0.6.dp, pillBorder, Capsule()),
+        )
+
+        // Single clean tab row
+        CompositionLocalProvider(LocalLiquidBottomTabScale provides { 1f }) {
+            Row(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                    .height(height - 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content,
             )
         }
-
-        // Translucent frosted lens pill sliding above the bar
-        Box(
-            Modifier
-                .padding(horizontal = 4.dp)
-                .graphicsLayer {
-                    val translation =
-                        (dampedDragAnimation.value * tabWidth)
-                            .fastCoerceIn(0f, (tabsCount - 1).coerceAtLeast(0) * tabWidth)
-                    translationX = if (isRtl) -translation else translation
-                }
-                .then(interactiveHighlight.modifier)
-                .then(dampedDragAnimation.modifier)
-                .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(backdrop, layerBackdrop),
-                    shape = { Capsule() },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = progress)
-                    },
-                    shadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Shadow(alpha = progress)
-                    },
-                    innerShadow = {
-                        val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = 8.dp * progress,
-                            alpha = progress,
-                        )
-                    },
-                    effects = {
-                        val progress = dampedDragAnimation.pressProgress
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            lens(
-                                10f.dp.toPx() * progress,
-                                14f.dp.toPx() * progress,
-                                chromaticAberration = true,
-                            )
-                        }
-                    },
-                    layerBlock = {
-                        scaleX = dampedDragAnimation.scaleX
-                        scaleY = dampedDragAnimation.scaleY
-                        val velocity = dampedDragAnimation.velocity / 5000f
-                        scaleX /= 1f - (velocity * 0.65f).fastCoerceIn(-0.18f, 0.18f)
-                        scaleY *= 1f - (velocity * 0.45f).fastCoerceIn(-0.14f, 0.14f)
-                    },
-                    onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
-                        drawRect(
-                            if (isDarkTheme) Color.White.copy(0.11f)
-                            else Color.Black.copy(0.08f),
-                            alpha = 1f - progress * 0.7f,
-                        )
-                        drawRect(accentColor.copy(alpha = 0.08f * (1f - progress)))
-                    },
-                )
-                .size(with(density) { tabWidth.toDp() }, height - 8.dp),
-        )
     }
 }

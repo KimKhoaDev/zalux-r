@@ -74,10 +74,12 @@ jobs:
             -o android/app/src/main/jniLibs \
             build --release -p zalo-android
 
-      - name: Generate CI signing keystore
+      - name: Generate or decode CI signing keystore
         run: |
           mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/zalux-release.keystore" ]; then
+          if [ -n "${{ secrets.ZALUX_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ZALUX_KEYSTORE_BASE64 }}" | base64 -d > "$HOME/.android/zalux-release.keystore"
+          elif [ ! -f "$HOME/.android/zalux-release.keystore" ]; then
             keytool -genkeypair -v \
               -keystore "$HOME/.android/zalux-release.keystore" \
               -alias zalux \
@@ -86,9 +88,9 @@ jobs:
               -dname "CN=Zalux,O=Zalux,C=VN"
           fi
           echo "ZALUX_KEYSTORE_PATH=$HOME/.android/zalux-release.keystore" >> "$GITHUB_ENV"
-          echo "ZALUX_KEYSTORE_PASS=zaluxandroid" >> "$GITHUB_ENV"
-          echo "ZALUX_KEY_ALIAS=zalux" >> "$GITHUB_ENV"
-          echo "ZALUX_KEY_PASS=zaluxandroid" >> "$GITHUB_ENV"
+          echo "ZALUX_KEYSTORE_PASS=${{ secrets.ZALUX_KEYSTORE_PASS || 'zaluxandroid' }}" >> "$GITHUB_ENV"
+          echo "ZALUX_KEY_ALIAS=${{ secrets.ZALUX_KEY_ALIAS || 'zalux' }}" >> "$GITHUB_ENV"
+          echo "ZALUX_KEY_PASS=${{ secrets.ZALUX_KEY_PASS || 'zaluxandroid' }}" >> "$GITHUB_ENV"
 
       - name: Build Android Liquid Glass Release APK
         working-directory: android
