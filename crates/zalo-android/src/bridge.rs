@@ -229,14 +229,7 @@ impl BridgeCore {
     pub fn send_file(&self, thread_id: &str, path: &str) -> Value {
         self.rt.block_on(async {
             match self.core.send_file(thread_id, path).await {
-                Ok(_) => {
-                    let items = self
-                        .core
-                        .history_local(thread_id, None, None, 15)
-                        .map(|v| v.iter().map(format_message_value).collect::<Vec<_>>())
-                        .unwrap_or_default();
-                    json!({ "ok": true, "messages": items })
-                }
+                Ok(_) => ok_json(),
                 Err(e) => err_json(e),
             }
         })

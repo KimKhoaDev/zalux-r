@@ -24,11 +24,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -409,7 +415,7 @@ private fun HomeTabsStage(
             }
         },
         floatingOverlay = { backdrop ->
-            // Floating Top Header Pill (genuinely refracts scrolling content underneath!)
+            // Progressive Blur / Fade Top Overlay with integrated Search on Chats tab
             val headerTitle = when (state.activeTab) {
                 MainTab.Chats -> "Tin nhắn"
                 MainTab.Contacts -> "Danh bạ"
@@ -420,56 +426,131 @@ private fun HomeTabsStage(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .background(
-                        if (colors.isDark) Color(0xE80D1322) else Color(0xF0FFFFFF),
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colors.bgTop.copy(alpha = 0.94f),
+                                colors.bgTop.copy(alpha = 0.72f),
+                                Color.Transparent,
+                            ),
+                        ),
                     )
                     .statusBarsPadding()
-                    .padding(top = dp.roundTopPad),
+                    .padding(
+                        top = dp.roundTopPad + 8.dp,
+                        bottom = 14.dp,
+                        start = dp.horizontalPad,
+                        end = dp.horizontalPad,
+                    ),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = if (dp.isWatch) 12.dp else 16.dp, vertical = if (dp.isWatch) 8.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = headerTitle,
-                        style = if (dp.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (totalUnread > 0 && state.activeTab == MainTab.Chats) {
-                        Box(
+                if (state.activeTab == MainTab.Chats) {
+                    FloatingGlassSurface(
+                        backdrop = backdrop,
+                        glassEnabled = glassEnabled,
+                        shape = Capsule(),
+                        blurRadius = 18.dp,
+                        refractionHeight = 10.dp,
+                        refractionAmount = 14.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .clip(Capsule())
-                                .background(colors.unreadBadge)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = if (dp.isWatch) 6.dp else 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "$totalUnread mới",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Tìm kiếm",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (state.threadFilter.isEmpty()) {
+                                    Text(
+                                        text = if (dp.isWatch) "Tìm kiếm..." else "Tìm kiếm trò chuyện, tin nhắn...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.threadFilter,
+                                    onValueChange = {
+                                        vm.setThreadFilter(it)
+                                        vm.updateSearchQuery(it, "")
+                                    },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(colors.accent),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (state.threadFilter.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        vm.setThreadFilter("")
+                                        vm.updateSearchQuery("", "")
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Xoá",
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                            } else if (totalUnread > 0 && !dp.isWatch) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Capsule())
+                                        .background(colors.unreadBadge)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = "$totalUnread mới",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            ZaluxAvatar(
+                                name = state.me.name.ifBlank { "Z" },
+                                avatarUrl = state.me.avatar,
+                                size = if (dp.isWatch) 26.dp else 30.dp,
+                                onClick = { vm.setActiveTab(MainTab.Settings) },
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
-                    ZaluxAvatar(
-                        name = state.me.name.ifBlank { "Z" },
-                        avatarUrl = state.me.avatar,
-                        size = if (dp.isWatch) 26.dp else 30.dp,
-                        onClick = { vm.setActiveTab(MainTab.Settings) },
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = if (dp.isWatch) 4.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = headerTitle,
+                            style = if (dp.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ZaluxAvatar(
+                            name = state.me.name.ifBlank { "Z" },
+                            avatarUrl = state.me.avatar,
+                            size = if (dp.isWatch) 26.dp else 30.dp,
+                            onClick = { vm.setActiveTab(MainTab.Settings) },
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(colors.glassBorder.copy(alpha = 0.6f)),
-                )
             }
 
             // Rewritten single-pass LiquidBottomTabs dock (smooth, bug-free, no wobble)

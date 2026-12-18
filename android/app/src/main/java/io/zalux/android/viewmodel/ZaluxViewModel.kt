@@ -518,7 +518,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleLocalThreadsReload() {
         localThreadsDebounceJob?.cancel()
         localThreadsDebounceJob = viewModelScope.launch {
-            delay(220L)
+            delay(550L)
             loadLocalThreads()
         }
     }
@@ -1582,7 +1582,39 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                             if (appInForeground) {
-                                withContext(Dispatchers.IO) { ZaloBridge.nativeMarkRead(tid) }
+                                viewModelScope.launch(Dispatchers.IO) { ZaloBridge.nativeMarkRead(tid) }
+                            }
+                        }
+
+                        if (tid.isNotEmpty()) {
+                            val previewText = incoming.text.ifBlank {
+                                when (incoming.kind) {
+                                    "photo" -> "[Hình ảnh]"
+                                    "video" -> "[Video]"
+                                    "sticker" -> "[Sticker]"
+                                    "voice" -> "[Tin nhắn thoại]"
+                                    "file" -> "[Tệp] ${incoming.fileName}".trim()
+                                    "location" -> "[Vị trí]"
+                                    "poll" -> "[Bình chọn]"
+                                    else -> "[Tin nhắn mới]"
+                                }
+                            }
+                            _state.update { cur ->
+                                val idx = cur.threads.indexOfFirst { it.id == tid }
+                                if (idx < 0) cur
+                                else {
+                                    val old = cur.threads[idx]
+                                    val updated = old.copy(
+                                        last = previewText,
+                                        ts = maxOf(old.ts, incoming.ts),
+                                        unread = if (activeTid == tid && appInForeground) 0 else if (!incoming.fromMe) old.unread + 1 else old.unread,
+                                    )
+                                    val nextList = cur.threads.toMutableList().apply {
+                                        removeAt(idx)
+                                        add(0, updated)
+                                    }
+                                    cur.copy(threads = nextList)
+                                }
                             }
                         }
 

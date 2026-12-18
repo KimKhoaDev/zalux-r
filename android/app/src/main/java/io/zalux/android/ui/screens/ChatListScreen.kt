@@ -120,80 +120,12 @@ fun ChatListScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 6.dp else 8.dp),
     ) {
-        if (!dp.isWatch || searchExpanded) {
-            item(key = "filter_header", contentType = "header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FastCard(
-                            shape = Capsule(),
-                            modifier = Modifier.weight(1f).height(40.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (filterQuery.isEmpty()) {
-                                        Text(
-                                            "Tìm trò chuyện & tin nhắn...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.textSecondary,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = filterQuery,
-                                        onValueChange = {
-                                            onFilterChange(it)
-                                            onSearchMessages(it)
-                                        },
-                                        singleLine = true,
-                                        cursorBrush = SolidColor(colors.accent),
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                if (filterQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = {
-                                            onFilterChange("")
-                                            onSearchMessages("")
-                                        },
-                                        modifier = Modifier.size(28.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.Close, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                        if (!dp.isWatch) {
-                            FastCard(
-                                shape = CircleShape,
-                                onClick = onRefresh,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Refresh, "Làm mới", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+        item(key = "filter_header", contentType = "header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                         val tabs = listOf(
                             ThreadFilterTab.All to "Tất cả",
                             ThreadFilterTab.Unread to "Chưa đọc",
@@ -216,41 +148,17 @@ fun ChatListScreen(
                                 )
                             }
                         }
-                    }
-                }
-            }
-        } else {
-            item(key = "watch_tools", contentType = "watch_tools") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FastCard(
-                        shape = Capsule(),
-                        onClick = { searchExpanded = true },
-                        modifier = Modifier.weight(1f).height(34.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Spacer(Modifier.weight(1f))
+                        FastCard(
+                            shape = CircleShape,
+                            onClick = onRefresh,
+                            modifier = Modifier.size(30.dp),
                         ) {
-                            Icon(Icons.Rounded.Search, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Tìm", style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Refresh, "Làm mới", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
-                    FastCard(
-                        shape = Capsule(),
-                        onClick = onRefresh,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Refresh, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
-                        }
-                    }
-                }
-            }
         }
 
         if (!dp.isWatch && !migrationBannerDismissed && vaultStatus.hasUnmigratedLocalData && !vaultStatus.hasPermission) {
