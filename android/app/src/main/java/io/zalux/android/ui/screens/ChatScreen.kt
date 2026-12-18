@@ -282,8 +282,9 @@ fun ChatScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             FastCard(shape = Capsule()) {
+                                val dayLabel = remember(msg.ts) { formatDayDivider(msg.ts) }
                                 Text(
-                                    text = formatDayDivider(msg.ts),
+                                    text = dayLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.textSecondary,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -383,35 +384,35 @@ fun ChatScreen(
                             }
                         }
 
+                        if (!thread.cloud && !thread.oa) {
+                            IconButton(
+                                onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = false) },
+                                modifier = Modifier.size(if (dp.isWatch) 38.dp else 40.dp),
+                            ) {
+                                Icon(Icons.Rounded.Call, "Gọi thoại", tint = colors.accent, modifier = Modifier.size(if (dp.isWatch) 22.dp else 23.dp))
+                            }
+                            if (!dp.isWatch || !thread.group) {
+                                IconButton(
+                                    onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = true) },
+                                    modifier = Modifier.size(if (dp.isWatch) 38.dp else 40.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, "Gọi video", tint = colors.accent, modifier = Modifier.size(if (dp.isWatch) 23.dp else 25.dp))
+                                }
+                            }
+                        }
                         if (!dp.isWatch) {
                             IconButton(
                                 onClick = { vm.openSearch(true) },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(Icons.Rounded.Search, "Tìm trong chat", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
                             }
                             if (thread.group) {
                                 IconButton(
                                     onClick = { vm.setCreatePollOpen(true) },
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Poll, "Tạo bình chọn", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
-                                }
-                            }
-                        }
-                        if (!thread.cloud && !thread.oa) {
-                            IconButton(
-                                onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = false) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Rounded.Call, "Gọi thoại", tint = colors.accent, modifier = Modifier.size(19.dp))
-                            }
-                            if (!dp.isWatch || !thread.group) {
-                                IconButton(
-                                    onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = true) },
                                     modifier = Modifier.size(34.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Videocam, "Gọi video", tint = colors.accent, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.Poll, "Tạo bình chọn", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
                                 }
                             }
                         }
@@ -1187,8 +1188,9 @@ private fun MessageItemView(
 
                     // Time + sending status
                     if (msg.ts > 0L) {
+                        val clock = remember(msg.ts) { formatClockOnly(msg.ts) }
                         Text(
-                            text = if (msg.sending) "⏳ ${formatClockOnly(msg.ts)}" else formatClockOnly(msg.ts),
+                            text = if (msg.sending) "⏳ $clock" else clock,
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             color = subColor,

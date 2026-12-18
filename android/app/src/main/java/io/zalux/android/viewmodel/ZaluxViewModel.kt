@@ -525,7 +525,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleLocalThreadsReload() {
         localThreadsDebounceJob?.cancel()
         localThreadsDebounceJob = viewModelScope.launch {
-            delay(550L)
+            delay(900L)
             loadLocalThreads()
         }
     }

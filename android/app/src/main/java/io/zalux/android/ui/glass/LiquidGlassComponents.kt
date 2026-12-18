@@ -21,7 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,33 +64,32 @@ fun AmbientGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(Brush.verticalGradient(colors = listOf(colors.bgTop, colors.bgBottom)))
-                if (!colors.isPureOled) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                colors.orbPrimary.copy(alpha = if (colors.isDark) 0.44f else 0.34f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.16f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.54f,
-                        ),
-                        center = Offset(size.width * 0.16f, size.height * 0.14f),
-                        radius = size.maxDimension * 0.54f,
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                colors.orbSecondary.copy(alpha = if (colors.isDark) 0.32f else 0.28f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.86f, size.height * 0.72f),
-                            radius = size.maxDimension * 0.50f,
-                        ),
-                        center = Offset(size.width * 0.86f, size.height * 0.72f),
-                        radius = size.maxDimension * 0.50f,
-                    )
+            .drawWithCache {
+                val bgBrush = Brush.verticalGradient(colors = listOf(colors.bgTop, colors.bgBottom))
+                val c1 = Offset(size.width * 0.16f, size.height * 0.14f)
+                val r1 = size.maxDimension * 0.54f
+                val orb1 = if (colors.isPureOled) null else Brush.radialGradient(
+                    colors = listOf(
+                        colors.orbPrimary.copy(alpha = if (colors.isDark) 0.44f else 0.34f),
+                        Color.Transparent,
+                    ),
+                    center = c1,
+                    radius = r1,
+                )
+                val c2 = Offset(size.width * 0.86f, size.height * 0.72f)
+                val r2 = size.maxDimension * 0.50f
+                val orb2 = if (colors.isPureOled) null else Brush.radialGradient(
+                    colors = listOf(
+                        colors.orbSecondary.copy(alpha = if (colors.isDark) 0.32f else 0.28f),
+                        Color.Transparent,
+                    ),
+                    center = c2,
+                    radius = r2,
+                )
+                onDrawBehind {
+                    drawRect(bgBrush)
+                    if (orb1 != null) drawCircle(brush = orb1, center = c1, radius = r1)
+                    if (orb2 != null) drawCircle(brush = orb2, center = c2, radius = r2)
                 }
             }
     )

@@ -488,13 +488,17 @@ fun CallOverlayScreen(
             )
         }
 
-        // Bottom circular action buttons
+        // Bottom circular action buttons (bigger and closer to caller name for incoming calls)
         if (call.incoming && (call.status.equals("incoming", true) || call.status.equals("ringing", true))) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = if (dp.isWatch) 8.dp else 32.dp),
+                    .padding(
+                        start = if (dp.isWatch) 10.dp else 40.dp,
+                        end = if (dp.isWatch) 10.dp else 40.dp,
+                        bottom = if (dp.isWatch) 24.dp else 96.dp,
+                    ),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -502,14 +506,14 @@ fun CallOverlayScreen(
                     icon = Icons.Rounded.CallEnd,
                     label = if (dp.isWatch) null else "Từ chối",
                     bgColor = colors.danger,
-                    size = if (dp.isWatch) 48.dp else 64.dp,
+                    size = if (dp.isWatch) 54.dp else 72.dp,
                     onClick = onDecline,
                 )
                 CallCircleAction(
                     icon = if (call.video) Icons.Rounded.Videocam else Icons.Rounded.Call,
                     label = if (dp.isWatch) null else "Nghe máy",
                     bgColor = colors.onlineGreen,
-                    size = if (dp.isWatch) 48.dp else 64.dp,
+                    size = if (dp.isWatch) 54.dp else 72.dp,
                     onClick = {
                         val missing = buildList {
                             if (!hasAudioPerm) add(Manifest.permission.RECORD_AUDIO)

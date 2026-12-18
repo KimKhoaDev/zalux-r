@@ -213,7 +213,9 @@ fun ZaluxRootScreen(
     val contentTopPad = headerTopPad + (if (dp.isWatch) 48.dp else 56.dp)
     val contentBottomPad = navBottom + dp.roundBottomPad + dockHeight + (if (dp.isWatch) 6.dp else 20.dp)
 
-    val totalUnread = state.threads.count { it.unread > 0 && !it.hidden && !it.muted }
+    val totalUnread = remember(state.threads) {
+        state.threads.count { it.unread > 0 && !it.hidden && !it.muted }
+    }
 
     if (dp.isTwoPane) {
         Row(Modifier.fillMaxSize()) {
@@ -422,19 +424,20 @@ private fun HomeTabsStage(
                 MainTab.Contacts -> "Danh bạ"
                 MainTab.Settings -> "Cài đặt"
             }
+            val topFadeBrush = remember(colors.bgTop) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        colors.bgTop.copy(alpha = 0.94f),
+                        colors.bgTop.copy(alpha = 0.72f),
+                        Color.Transparent,
+                    ),
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colors.bgTop.copy(alpha = 0.94f),
-                                colors.bgTop.copy(alpha = 0.72f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    )
+                    .background(topFadeBrush)
                     .statusBarsPadding()
                     .padding(
                         top = dp.roundTopPad + 8.dp,
@@ -448,9 +451,9 @@ private fun HomeTabsStage(
                         backdrop = backdrop,
                         glassEnabled = glassEnabled,
                         shape = Capsule(),
-                        blurRadius = 18.dp,
-                        refractionHeight = 10.dp,
-                        refractionAmount = 14.dp,
+                        blurRadius = 10.dp,
+                        refractionHeight = 8.dp,
+                        refractionAmount = 10.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -555,11 +558,13 @@ private fun HomeTabsStage(
             }
 
             // Bottom navigation tabs: flush/docked on smartwatch, floating LiquidBottomTabs on phone/tablet
-            val tabs = listOf(
-                Triple(MainTab.Chats, Icons.Rounded.ChatBubble, "Tin nhắn"),
-                Triple(MainTab.Contacts, Icons.Rounded.Contacts, "Danh bạ"),
-                Triple(MainTab.Settings, Icons.Rounded.Settings, "Cài đặt"),
-            )
+            val tabs = remember {
+                listOf(
+                    Triple(MainTab.Chats, Icons.Rounded.ChatBubble, "Tin nhắn"),
+                    Triple(MainTab.Contacts, Icons.Rounded.Contacts, "Danh bạ"),
+                    Triple(MainTab.Settings, Icons.Rounded.Settings, "Cài đặt"),
+                )
+            }
             if (dp.isWatch) {
                 Box(
                     modifier = Modifier

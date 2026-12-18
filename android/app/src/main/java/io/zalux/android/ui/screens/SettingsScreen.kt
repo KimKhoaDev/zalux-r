@@ -111,6 +111,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var activePage by remember { mutableStateOf(SettingsPage.Root) }
     var showSoundDialogIsCall by remember { mutableStateOf<Boolean?>(null) }
+    var logoutDialogOpen by remember { mutableStateOf(false) }
 
     BackHandler(enabled = activePage != SettingsPage.Root) {
         activePage = SettingsPage.Root
@@ -201,7 +202,7 @@ fun SettingsScreen(
                     label = "Đăng xuất",
                     danger = true,
                     fullWidth = true,
-                    onClick = onLogout,
+                    onClick = { logoutDialogOpen = true },
                 )
             }
         } else {
@@ -475,6 +476,29 @@ fun SettingsScreen(
                 SettingsPage.Root -> Unit
             }
         }
+    }
+
+    if (logoutDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { logoutDialogOpen = false },
+            title = { Text("Đăng xuất?") },
+            text = { Text("Bạn có chắc chắn muốn đăng xuất khỏi tài khoản này không?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        logoutDialogOpen = false
+                        onLogout()
+                    },
+                ) {
+                    Text("Đăng xuất", color = colors.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { logoutDialogOpen = false }) {
+                    Text("Huỷ")
+                }
+            },
+        )
     }
 
     showSoundDialogIsCall?.let { isCallPicker ->
