@@ -21,7 +21,11 @@ impl BridgeCore {
     ) -> Result<Self, String> {
         let rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(4)
+                .worker_threads(
+                    std::thread::available_parallelism()
+                        .map(|n| n.get().clamp(4, 8))
+                        .unwrap_or(6),
+                )
                 .max_blocking_threads(16)
                 .thread_keep_alive(std::time::Duration::from_secs(30))
                 .enable_all()

@@ -183,10 +183,15 @@ async fn connect_via_proxy(
         .await
         .map_err(|e| e.to_string())?
     {
-        Some(stream) => tokio_tungstenite::client_async_tls_with_config(req, stream, None, None)
+        Some(stream) => {
+            let _ = stream.set_nodelay(true);
+            tokio_tungstenite::client_async_tls_with_config(req, stream, None, None)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        None => tokio_tungstenite::connect_async_with_config(req, None, true)
             .await
             .map_err(|e| e.to_string()),
-        None => connect_async(req).await.map_err(|e| e.to_string()),
     }
 }
 

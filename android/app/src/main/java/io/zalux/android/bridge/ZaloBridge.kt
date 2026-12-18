@@ -123,14 +123,14 @@ object ZaloBridge {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 object PhotoCache {
-    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 28 * 1024)
+    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(8 * 1024, 48 * 1024)
     private val cache = object : LruCache<String, ImageBitmap>(maxKb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
         }
     }
     private val inflight = ConcurrentHashMap<String, Mutex>()
-    private val imageIoDispatcher = Dispatchers.IO.limitedParallelism(4)
+    private val imageIoDispatcher = Dispatchers.IO.limitedParallelism(8)
 
     @Volatile
     private var diskCacheDir: File? = null

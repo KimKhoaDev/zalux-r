@@ -299,9 +299,10 @@ pub async fn download(url: &str) -> Result<Vec<u8>> {
     let client = CLIENT
         .get_or_init(|| {
             crate::proxy::client_builder()
-                .connect_timeout(std::time::Duration::from_secs(15))
+                .connect_timeout(std::time::Duration::from_secs(10))
                 .timeout(std::time::Duration::from_secs(120))
-                .pool_max_idle_per_host(8)
+                .pool_max_idle_per_host(16)
+                .pool_idle_timeout(std::time::Duration::from_secs(120))
                 .build()
                 .map_err(|e| e.to_string())
         })
@@ -312,7 +313,7 @@ pub async fn download(url: &str) -> Result<Vec<u8>> {
     let mut last_err: Option<ZaloApiError> = None;
     for attempt in 0..MAX_ATTEMPTS {
         if attempt > 0 {
-            let backoff_ms = if attempt == 1 { 400 } else { 1200 };
+            let backoff_ms = if attempt == 1 { 200 } else { 600 };
             tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
         }
         let mut res = match client.get(url).send().await {

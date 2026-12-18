@@ -250,7 +250,10 @@ pub fn status() -> Option<std::result::Result<String, String>> {
 
 /// Thay cho `reqwest::Client::builder()`: mọi HTTP client phải đi qua hàm này.
 pub fn client_builder() -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder();
+    let builder = reqwest::Client::builder()
+        .tcp_nodelay(true)
+        .tcp_keepalive(Some(std::time::Duration::from_secs(30)))
+        .connect_timeout(std::time::Duration::from_secs(8));
     let url = match state() {
         State::Direct => return builder,
         State::Active(c) => c.url(),
