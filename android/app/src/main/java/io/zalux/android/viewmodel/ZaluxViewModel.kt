@@ -36,7 +36,6 @@ import io.zalux.android.model.VaultStatus
 import io.zalux.android.model.WatchModePref
 import io.zalux.android.media.CallMediaEngine
 import io.zalux.android.notify.NotificationHelper
-import io.zalux.android.notify.ZaluxKeepAliveService
 import io.zalux.android.storage.VaultStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -167,13 +166,16 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 defaultGlass
             },
             showHiddenChats = prefs.getBoolean("show_hidden", false),
+            messageFontScale = prefs.getFloat("msg_font_scale", 1.0f),
+            sendOnEnter = prefs.getBoolean("send_on_enter", true),
             notificationsEnabled = prefs.getBoolean("notif_enabled", true),
+            notifyHidePreview = prefs.getBoolean("notify_hide_preview", false),
             messageSoundEnabled = prefs.getBoolean("msg_sound_enabled", true),
             vibrationEnabled = prefs.getBoolean("vibration_enabled", true),
             callRingtoneEnabled = prefs.getBoolean("call_ringtone_enabled", true),
-            keepAliveServiceEnabled = prefs.getBoolean("keep_alive_service", true),
-            messageRingtoneUri = prefs.getString("msg_ringtone_uri", "") ?: "",
-            callRingtoneUri = prefs.getString("call_ringtone_uri", "") ?: "",
+            hideTyping = prefs.getBoolean("hide_typing", false),
+            messageRingtoneUri = prefs.getString("msg_ringtone_uri", "noti-pop.mp3") ?: "noti-pop.mp3",
+            callRingtoneUri = prefs.getString("call_ringtone_uri", "ringtone-classic.mp3") ?: "ringtone-classic.mp3",
         )
     }
 
@@ -184,11 +186,14 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             .putString("round_pref", s.roundInsetPref.name)
             .putBoolean("liquid_glass", s.liquidGlassEnabled)
             .putBoolean("show_hidden", s.showHiddenChats)
+            .putFloat("msg_font_scale", s.messageFontScale)
+            .putBoolean("send_on_enter", s.sendOnEnter)
             .putBoolean("notif_enabled", s.notificationsEnabled)
+            .putBoolean("notify_hide_preview", s.notifyHidePreview)
             .putBoolean("msg_sound_enabled", s.messageSoundEnabled)
             .putBoolean("vibration_enabled", s.vibrationEnabled)
             .putBoolean("call_ringtone_enabled", s.callRingtoneEnabled)
-            .putBoolean("keep_alive_service", s.keepAliveServiceEnabled)
+            .putBoolean("hide_typing", s.hideTyping)
             .putString("msg_ringtone_uri", s.messageRingtoneUri)
             .putString("call_ringtone_uri", s.callRingtoneUri)
             .apply()
@@ -199,17 +204,6 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             val next = transform(cur.settings)
             saveSettings(next)
             cur.copy(settings = next)
-        }
-        syncKeepAliveService()
-    }
-
-    private fun syncKeepAliveService() {
-        val app = getApplication<Application>()
-        val s = _state.value
-        if (s.screen == AppScreen.Main && s.settings.notificationsEnabled && s.settings.keepAliveServiceEnabled) {
-            ZaluxKeepAliveService.start(app)
-        } else {
-            ZaluxKeepAliveService.stop(app)
         }
     }
 
@@ -243,11 +237,8 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (_state.value.screen == AppScreen.Main && VaultStorage.needsAutoMigration(app)) {
             viewModelScope.launch {
-                val res = VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+                VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
                 refreshVaultStatus()
-                if (res.isSuccess) {
-                    showToast("Đã tự động di chuyển & mã hoá dữ liệu ra Vault")
-                }
             }
         }
     }
@@ -357,11 +348,8 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchAutoMigration() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val res = VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+            VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
             refreshVaultStatus()
-            if (res.isSuccess) {
-                showToast("Đã tự động sao lưu dữ liệu ra Vault bảo mật")
-            }
         }
     }
 
@@ -422,7 +410,6 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
-        syncKeepAliveService()
         startPeriodicRefresh()
         viewModelScope.launch {
             loadLocalThreads()
@@ -719,12 +706,9 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val (msgs, ok, err) = withContext(Dispatchers.IO) {
+            val (ok, err) = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeSendText(tid, clean, quoteJson))
-                val parsed = withContext(Dispatchers.Default) {
-                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
-                }
-                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+                Pair(obj.optBoolean("ok", false), obj.optString("error", ""))
             }
             if (!ok) {
                 _state.update { cur ->
@@ -732,25 +716,50 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 showToast("Gửi thất bại: $err")
             } else {
-                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
-                    _state.update { cur ->
-                        cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
-                    }
+                _state.update { cur ->
+                    cur.copy(
+                        messages = cur.messages.map { m ->
+                            if (m.cliId == tempCliId) m.copy(sending = false) else m
+                        },
+                    )
                 }
                 scheduleLocalThreadsReload()
             }
         }
     }
 
-    fun sendMediaUri(uri: Uri) {
+    fun sendMediaUri(uri: Uri, isPhoto: Boolean = false) {
         val tid = _state.value.selectedThreadId ?: return
+        val tempCliId = "tmp_media_${System.currentTimeMillis()}"
+        val label = if (isPhoto) "ảnh" else "tệp"
+        val optimistic = MessageItem(
+            msgId = "",
+            cliId = tempCliId,
+            fromMe = true,
+            sender = _state.value.me.name.ifBlank { "Bạn" },
+            senderUid = _state.value.me.uid,
+            text = if (isPhoto) "Đang gửi ảnh..." else "Đang gửi tệp...",
+            ts = System.currentTimeMillis(),
+            msgType = if (isPhoto) "chat.photo" else "chat.file",
+            kind = if (isPhoto) "photo" else "file",
+            sending = true,
+        )
+        _state.update { cur ->
+            cur.copy(
+                messages = cur.messages + optimistic,
+                scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+            )
+        }
         viewModelScope.launch {
             val path = withContext(Dispatchers.IO) { copyUriToCache(uri) }
             if (path == null) {
-                showToast("Không đọc được tệp đã chọn")
+                _state.update { cur ->
+                    cur.copy(messages = cur.messages.filterNot { it.cliId == tempCliId })
+                }
+                showToast("Không đọc được $label đã chọn")
                 return@launch
             }
-            sendLocalFilePath(tid, path, label = "tệp")
+            sendLocalFilePath(tid, path, label = label, tempCliId = tempCliId)
         }
     }
 
@@ -759,13 +768,36 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { file.delete() }
             return
         }
+        val tempCliId = "tmp_voice_${System.currentTimeMillis()}"
+        val optimistic = MessageItem(
+            msgId = "",
+            cliId = tempCliId,
+            fromMe = true,
+            sender = _state.value.me.name.ifBlank { "Bạn" },
+            senderUid = _state.value.me.uid,
+            text = "Đang gửi ghi âm...",
+            ts = System.currentTimeMillis(),
+            msgType = "chat.voice",
+            kind = "voice",
+            sending = true,
+        )
+        _state.update { cur ->
+            cur.copy(
+                messages = cur.messages + optimistic,
+                scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+            )
+        }
         viewModelScope.launch {
-            sendLocalFilePath(tid, file.absolutePath, label = "ghi âm")
+            sendLocalFilePath(tid, file.absolutePath, label = "ghi âm", tempCliId = tempCliId)
         }
     }
 
-    private suspend fun sendLocalFilePath(tid: String, path: String, label: String) {
-        showToast("Đang gửi $label...")
+    private suspend fun sendLocalFilePath(
+        tid: String,
+        path: String,
+        label: String,
+        tempCliId: String? = null,
+    ) {
         val (msgs, ok, err) = withContext(Dispatchers.IO) {
             val obj = parseObj(ZaloBridge.nativeSendFile(tid, path))
             val parsed = withContext(Dispatchers.Default) {
@@ -775,15 +807,26 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         runCatching { File(path).delete() }
         if (!ok) {
+            if (tempCliId != null) {
+                _state.update { cur ->
+                    cur.copy(messages = cur.messages.filterNot { it.cliId == tempCliId })
+                }
+            }
             showToast("Gửi $label thất bại: $err")
         } else {
-            if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+            if (_state.value.selectedThreadId == tid) {
                 _state.update { cur ->
-                    cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
+                    val nextMsgs = if (msgs.isNotEmpty()) {
+                        msgs
+                    } else if (tempCliId != null) {
+                        cur.messages.map { m -> if (m.cliId == tempCliId) m.copy(sending = false) else m }
+                    } else {
+                        cur.messages
+                    }
+                    cur.copy(messages = nextMsgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
                 }
             }
             scheduleLocalThreadsReload()
-            showToast("Đã gửi $label")
         }
     }
 
@@ -804,7 +847,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         return runCatching {
             cr.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->
-                    input.copyTo(output)
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
             } ?: return null
             outFile.absolutePath
@@ -1303,7 +1346,6 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         VoicePlayer.stop()
         CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
-        ZaluxKeepAliveService.stop(getApplication())
         viewModelScope.launch {
             withContext(Dispatchers.IO) { ZaloBridge.nativeLogout(wipe) }
             PhotoCache.clear()
@@ -1630,11 +1672,29 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         val prev = _state.value.call
         val callId = v.optString("callId", v.optString("call_id", prev?.callId ?: ""))
         val peerId = v.optString("peerId", v.optString("peer_uid", v.optString("groupId", prev?.peerId ?: "")))
-        val rawName = v.optString(
-            "peerName",
-            v.optString("peer_name", v.optString("groupName", v.optString("callerName", ""))),
-        )
-        val peerName = rawName.ifBlank { prev?.peerName ?: peerId.ifBlank { if (isGroup) "Cuộc gọi nhóm" else "Cuộc gọi" } }
+        val rawName = listOf(
+            v.optString("name", ""),
+            v.optString("peerName", ""),
+            v.optString("peer_name", ""),
+            v.optString("groupName", ""),
+            v.optString("callerName", ""),
+        ).firstOrNull { it.isNotBlank() } ?: ""
+        val isAllDigits: (String) -> Boolean = { s -> s.isNotBlank() && s.all { it.isDigit() } }
+        val threadMatch = if (peerId.isNotBlank()) _state.value.threads.firstOrNull { it.id == peerId } else null
+        val friendMatch = if (peerId.isNotBlank()) _state.value.friends.firstOrNull { it.uid == peerId } else null
+        val resolvedName = when {
+            rawName.isNotBlank() && !isAllDigits(rawName) -> rawName
+            threadMatch != null && threadMatch.name.isNotBlank() -> threadMatch.name
+            friendMatch != null && friendMatch.name.isNotBlank() -> friendMatch.name
+            prev != null && prev.peerName.isNotBlank() && !isAllDigits(prev.peerName) -> prev.peerName
+            else -> rawName.ifBlank { if (isGroup) "Cuộc gọi nhóm" else "Người dùng Zalo" }
+        }
+        val resolvedAvatar = v.optString("avatar", "").ifBlank {
+            threadMatch?.avatar?.ifBlank { friendMatch?.avatar ?: "" }
+                ?: friendMatch?.avatar
+                ?: prev?.peerAvatar
+                ?: ""
+        }
         val incoming = low == "ringing" || v.optBoolean("incoming", false)
         val video = v.optBoolean("video", prev?.video ?: false)
         val camOn = if (v.has("cam_on")) v.optBoolean("cam_on", false) else (prev?.camOn ?: video)
@@ -1650,7 +1710,8 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             incoming = incoming,
             callId = callId,
             peerId = peerId,
-            peerName = peerName,
+            peerName = resolvedName,
+            peerAvatar = resolvedAvatar,
             status = st.ifBlank { "Đang kết nối..." },
             video = video,
             camOn = camOn,
@@ -1662,6 +1723,28 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             connectedAtMs = connectedAt,
         )
         _state.update { it.copy(call = overlay) }
+
+        if ((resolvedName == "Người dùng Zalo" || isAllDigits(resolvedName) || resolvedAvatar.isBlank()) &&
+            !isGroup && peerId.isNotBlank()
+        ) {
+            viewModelScope.launch {
+                val uObj = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeUserProfile(peerId)) }
+                val uName = uObj.optString("name", "").ifBlank { uObj.optString("display_name", "") }
+                val uAv = uObj.optString("avatar", "")
+                if (uName.isNotBlank() || uAv.isNotBlank()) {
+                    _state.update { cur ->
+                        val c = cur.call ?: return@update cur
+                        if (c.peerId != peerId) return@update cur
+                        cur.copy(
+                            call = c.copy(
+                                peerName = uName.ifBlank { c.peerName },
+                                peerAvatar = uAv.ifBlank { c.peerAvatar },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
 
         if (incoming && low == "ringing") {
             NotificationHelper.startCallRinging(app, overlay, _state.value.settings)

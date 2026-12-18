@@ -96,7 +96,14 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -194,7 +201,10 @@ fun ChatScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) vm.sendMediaUri(uri)
+        if (uri != null) vm.sendMediaUri(uri, isPhoto = false)
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.sendMediaUri(uri, isPhoto = true)
     }
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -603,10 +613,20 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             IconButton(
-                                onClick = { filePicker.launch("*/*") },
-                                modifier = Modifier.size(if (dp.isWatch) 34.dp else 40.dp),
+                                onClick = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                                modifier = Modifier.size(if (dp.isWatch) 32.dp else 38.dp),
                             ) {
-                                Icon(Icons.Rounded.AttachFile, "Đính kèm", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Image, "Gửi ảnh", tint = colors.accent, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { filePicker.launch("*/*") },
+                                modifier = Modifier.size(if (dp.isWatch) 32.dp else 38.dp),
+                            ) {
+                                Icon(Icons.Rounded.AttachFile, "Đính kèm", tint = colors.textSecondary, modifier = Modifier.size(19.dp))
                             }
 
                             Box(
@@ -625,7 +645,9 @@ fun ChatScreen(
                                     value = composerText,
                                     onValueChange = { composerText = it },
                                     maxLines = 4,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardOptions = KeyboardOptions(
+                                        imeAction = if (state.settings.sendOnEnter) ImeAction.Send else ImeAction.Default,
+                                    ),
                                     keyboardActions = KeyboardActions(
                                         onSend = {
                                             if (composerText.isNotBlank()) {
@@ -1122,10 +1144,14 @@ private fun MessageItemView(
                         PollCardContent(poll, textColor, subColor, onVotePoll)
                     }
 
-                    // Text body
+                    // Text body with auto-detected & highlighted links
                     if (msg.text.isNotBlank() && msg.kind != "call") {
+                        val linkColor = if (msg.fromMe) Color(0xFFB3E5FC) else colors.accent
+                        val annotated = remember(msg.text, linkColor) {
+                            buildLinkifiedText(msg.text, linkColor)
+                        }
                         Text(
-                            text = msg.text,
+                            text = annotated,
                             style = MaterialTheme.typography.bodyMedium,
                             color = textColor,
                         )
@@ -1686,4 +1712,31 @@ private fun isSameDay(ts1: Long, ts2: Long): Boolean {
     val c2 = chatCal2.get()!!.apply { timeInMillis = ts2 }
     return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
         c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+}
+
+private val URL_REGEX = Regex("""(?i)\b((?:https?://|www\.)[^\s<>"{}|\\^`\[\]]+)""")
+
+private fun buildLinkifiedText(text: String, linkColor: Color): AnnotatedString {
+    val matches = URL_REGEX.findAll(text).toList()
+    if (matches.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        val linkStyle = TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                textDecoration = TextDecoration.Underline,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+        for (m in matches) {
+            val raw = m.value.trimEnd('.', ',', ';', ':', ')', ']', '!')
+            if (raw.isEmpty()) continue
+            val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
+            addLink(
+                url = LinkAnnotation.Url(url = url, styles = linkStyle),
+                start = m.range.first,
+                end = m.range.first + raw.length,
+            )
+        }
+    }
 }

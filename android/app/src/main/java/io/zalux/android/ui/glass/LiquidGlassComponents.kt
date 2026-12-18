@@ -110,14 +110,10 @@ fun LiquidGlassStage(
     val backdrop = rememberLayerBackdrop()
     val liveGlass = canUseLiveGlass(glassEnabled)
     Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (liveGlass) Modifier.layerBackdrop(backdrop) else Modifier),
-        ) {
-            AmbientGlassBackground()
-            scrollableContent()
-        }
+        AmbientGlassBackground(
+            modifier = if (liveGlass) Modifier.layerBackdrop(backdrop) else Modifier,
+        )
+        scrollableContent()
         floatingOverlay(backdrop)
     }
 }

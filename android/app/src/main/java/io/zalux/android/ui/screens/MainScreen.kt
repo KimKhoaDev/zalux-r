@@ -413,26 +413,20 @@ private fun HomeTabsStage(
                 MainTab.Contacts -> "Danh bạ"
                 MainTab.Settings -> "Cài đặt"
             }
-            FloatingGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = Capsule(),
-                blurRadius = 12.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 16.dp,
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(
-                        top = headerTopPad,
-                        start = dp.horizontalPad,
-                        end = dp.horizontalPad,
+                    .fillMaxWidth()
+                    .background(
+                        if (colors.isDark) Color(0xE80D1322) else Color(0xF0FFFFFF),
                     )
-                    .fillMaxWidth(),
+                    .statusBarsPadding()
+                    .padding(top = dp.roundTopPad),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (dp.isWatch) 12.dp else 16.dp, vertical = if (dp.isWatch) 8.dp else 10.dp),
+                        .padding(horizontal = if (dp.isWatch) 12.dp else 16.dp, vertical = if (dp.isWatch) 8.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -467,6 +461,13 @@ private fun HomeTabsStage(
                         onClick = { vm.setActiveTab(MainTab.Settings) },
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(colors.glassBorder.copy(alpha = 0.6f)),
+                )
             }
 
             // Rewritten single-pass LiquidBottomTabs dock (smooth, bug-free, no wobble)
@@ -563,23 +564,30 @@ private fun ToastBanner(
 ) {
     if (toast == null) return
     val colors = LocalZaluxColors.current
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = statusTop + dp.roundTopPad + 64.dp, start = 20.dp, end = 20.dp),
-        contentAlignment = Alignment.TopCenter,
+            .fillMaxSize()
+            .padding(
+                bottom = navBottom + dp.roundBottomPad + (if (dp.isWatch) 64.dp else 86.dp),
+                start = 20.dp,
+                end = 20.dp,
+            ),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        FloatingGlassSurface(
-            backdrop = backdrop,
-            glassEnabled = glassEnabled,
-            shape = Capsule(),
+        Box(
+            modifier = Modifier
+                .clip(Capsule())
+                .background(if (colors.isDark) Color(0xEB1B263B) else Color(0xEB111827))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
         ) {
             Text(
                 text = toast,
-                color = colors.textPrimary,
+                color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

@@ -14,8 +14,8 @@ android {
         applicationId = "io.zalux.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.3.0-android.8"
+        versionCode = 9
+        versionName = "1.3.0-android.9"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

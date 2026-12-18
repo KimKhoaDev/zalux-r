@@ -67,6 +67,8 @@ import io.zalux.android.model.UiSettings
 import io.zalux.android.model.VaultStatus
 import io.zalux.android.model.WatchModePref
 import io.zalux.android.notify.NotificationHelper
+import io.zalux.android.notify.ZaluxSoundItem
+import io.zalux.android.notify.ZaluxSounds
 import io.zalux.android.ui.glass.FastCard
 import io.zalux.android.ui.glass.FastSwitch
 import io.zalux.android.ui.theme.DisplayProfile
@@ -286,6 +288,12 @@ fun SettingsScreen(
                         onCheckedChange = { v -> onUpdateSettings { it.copy(notificationsEnabled = v) } },
                     )
                     SwitchRow(
+                        title = "Ẩn nội dung xem trước",
+                        subtitle = "Chỉ hiện tên người gửi trên thông báo",
+                        checked = settings.notifyHidePreview,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(notifyHidePreview = v) } },
+                    )
+                    SwitchRow(
                         title = "Âm báo tin nhắn",
                         subtitle = "Phát âm thanh khi nhận tin nhắn mới",
                         checked = settings.messageSoundEnabled,
@@ -304,13 +312,21 @@ fun SettingsScreen(
                         onCheckedChange = { v -> onUpdateSettings { it.copy(vibrationEnabled = v) } },
                     )
                     SwitchRow(
-                        title = "Chạy nền giữ kết nối real-time",
-                        subtitle = "Giữ dịch vụ nhẹ để nhận tin & cuộc gọi khi thoát app",
-                        checked = settings.keepAliveServiceEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(keepAliveServiceEnabled = v) } },
+                        title = "Enter để gửi tin nhắn",
+                        subtitle = "Nhấn phím Gửi/Enter trên bàn phím để gửi ngay",
+                        checked = settings.sendOnEnter,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(sendOnEnter = v) } },
+                    )
+                    SwitchRow(
+                        title = "Ẩn trạng thái \"Đang nhập...\"",
+                        subtitle = "Không gửi trạng thái đang soạn tin cho đối phương",
+                        checked = settings.hideTyping,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideTyping = v) } },
                     )
 
-                    // Custom Ringtone Pickers
+                    var showSoundDialogIsCall by remember { mutableStateOf<Boolean?>(null) }
+
+                    // Custom Zalux Sound & Ringtone Pickers
                     val msgSoundName = remember(settings.messageRingtoneUri) {
                         NotificationHelper.getRingtoneTitle(context, settings.messageRingtoneUri, isCall = false)
                     }
@@ -319,38 +335,69 @@ fun SettingsScreen(
                     }
 
                     RingtonePickerRow(
-                        label = "Âm báo tin nhắn",
+                        label = "Âm báo tin nhắn Zalux",
                         currentTitle = msgSoundName,
-                        onPick = {
-                            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                                settings.messageRingtoneUri.takeIf { it.isNotBlank() }?.let { u ->
-                                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(u))
-                                }
-                            }
-                            msgRingtonePicker.launch(intent)
-                        },
+                        onPick = { showSoundDialogIsCall = false },
                         onPreview = { onPreviewRingtone(settings.messageRingtoneUri, false) },
                     )
 
                     RingtonePickerRow(
-                        label = "Nhạc chuông cuộc gọi",
+                        label = "Nhạc chuông cuộc gọi Zalux",
                         currentTitle = callRingName,
-                        onPick = {
-                            val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_RINGTONE)
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                                settings.callRingtoneUri.takeIf { it.isNotBlank() }?.let { u ->
-                                    putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(u))
-                                }
-                            }
-                            callRingtonePicker.launch(intent)
-                        },
+                        onPick = { showSoundDialogIsCall = true },
                         onPreview = { onPreviewRingtone(settings.callRingtoneUri, true) },
                     )
+
+                    showSoundDialogIsCall?.let { isCallPicker ->
+                        val items: List<ZaluxSoundItem> = if (isCallPicker) ZaluxSounds.callRingtones else ZaluxSounds.notiSounds
+                        val selected = if (isCallPicker) settings.callRingtoneUri else settings.messageRingtoneUri
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { showSoundDialogIsCall = null },
+                            title = {
+                                Text(if (isCallPicker) "Chọn nhạc chuông Zalux" else "Chọn âm báo tin nhắn")
+                            },
+                            text = {
+                                androidx.compose.foundation.lazy.LazyColumn(
+                                    modifier = Modifier.heightIn(max = 340.dp),
+                                ) {
+                                    items(items.size) { idx ->
+                                        val item = items[idx]
+                                        val isSelected = item.file == selected
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    onUpdateSettings {
+                                                        if (isCallPicker) it.copy(callRingtoneUri = item.file)
+                                                        else it.copy(messageRingtoneUri = item.file)
+                                                    }
+                                                    onPreviewRingtone(item.file, isCallPicker)
+                                                }
+                                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            androidx.compose.material3.RadioButton(
+                                                selected = isSelected,
+                                                onClick = null,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (isSelected) colors.accent else colors.textPrimary,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = { showSoundDialogIsCall = null }) {
+                                    Text("Xong")
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
@@ -28,20 +29,58 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+data class ZaluxSoundItem(
+    val file: String,
+    val name: String,
+)
+
+object ZaluxSounds {
+    val notiSounds = listOf(
+        ZaluxSoundItem("noti-pop.mp3", "Pop ngắn (Mặc định)"),
+        ZaluxSoundItem("noti-chime.mp3", "Chuông thanh"),
+        ZaluxSoundItem("noti-bells.mp3", "Chuông gió"),
+        ZaluxSoundItem("noti-bubble.mp3", "Bong bóng"),
+        ZaluxSoundItem("noti-confirm.mp3", "Xác nhận"),
+        ZaluxSoundItem("noti-digital.mp3", "Kỹ thuật số"),
+        ZaluxSoundItem("noti-doorbell.mp3", "Chuông cửa"),
+        ZaluxSoundItem("noti-elevator.mp3", "Thang máy"),
+        ZaluxSoundItem("noti-flute.mp3", "Tiếng sáo"),
+        ZaluxSoundItem("noti-interface.mp3", "Giao diện"),
+        ZaluxSoundItem("noti-longpop.mp3", "Bật nhẹ"),
+        ZaluxSoundItem("noti-magic.mp3", "Lung linh"),
+        ZaluxSoundItem("noti-positive.mp3", "Tích cực"),
+        ZaluxSoundItem("noti-scifi.mp3", "Khoa học viễn tưởng"),
+    )
+
+    val callRingtones = listOf(
+        ZaluxSoundItem("ringtone-classic.mp3", "Điện thoại văn phòng (Mặc định)"),
+        ZaluxSoundItem("ringtone-marimba.mp3", "Marimba"),
+        ZaluxSoundItem("ringtone-marimba-waiting.mp3", "Marimba chờ"),
+        ZaluxSoundItem("ringtone-old.mp3", "Điện thoại cổ điển"),
+        ZaluxSoundItem("ringtone-vintage.mp3", "Cổ điển nhẹ"),
+        ZaluxSoundItem("ringtone-hold.mp3", "Chờ máy"),
+        ZaluxSoundItem("ringtone-waiting.mp3", "Nhạc chờ"),
+        ZaluxSoundItem("ringtone-urgent.mp3", "Khẩn cấp"),
+        ZaluxSoundItem("ringtone-futuristic.mp3", "Tương lai"),
+        ZaluxSoundItem("ringtone-spell.mp3", "Phép thuật"),
+        ZaluxSoundItem("ringtone-toy.mp3", "Chuông vui nhộn"),
+    )
+}
 
 object NotificationHelper {
     const val EXTRA_THREAD_ID = "zalux_open_thread_id"
-    const val CHANNEL_MESSAGES = "zalux_messages_v2"
-    const val CHANNEL_CALLS = "zalux_calls_v2"
-    const val CHANNEL_SERVICE = "zalux_keepalive_v1"
+    const val CHANNEL_MESSAGES = "zalux_messages_v3"
+    const val CHANNEL_CALLS = "zalux_calls_v3"
 
     private const val CALL_NOTIFICATION_ID = 90_001
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private var activeCallPlayer: MediaPlayer? = null
     private var activeCallRingtone: Ringtone? = null
-    private var ringRepeatJob: Job? = null
+    private var activeMsgPlayer: MediaPlayer? = null
+    private var previewPlayer: MediaPlayer? = null
     private var previewRingtoneObj: Ringtone? = null
     private var previewStopJob: Job? = null
     private var lastNotifySoundMs: Long = 0L
@@ -56,7 +95,7 @@ object NotificationHelper {
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = "Thông báo tin nhắn Zalo mới"
-            setSound(null, null) // Sound managed directly so custom URI takes effect immediately
+            setSound(null, null)
             enableVibration(false)
             enableLights(true)
         }
@@ -67,51 +106,19 @@ object NotificationHelper {
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = "Thông báo cuộc gọi Zalo"
-            setSound(null, null) // Looping ringtone managed directly
+            setSound(null, null)
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
-        val serviceChannel = NotificationChannel(
-            CHANNEL_SERVICE,
-            "Kết nối nền Zalux",
-            NotificationManager.IMPORTANCE_MIN,
-        ).apply {
-            description = "Giữ kết nối WebSocket nhận tin nhắn & cuộc gọi"
-            setSound(null, null)
-            enableVibration(false)
-        }
-
         nm.createNotificationChannel(msgChannel)
         nm.createNotificationChannel(callChannel)
-        nm.createNotificationChannel(serviceChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-    }
-
-    fun buildKeepAliveNotification(context: Context): Notification {
-        ensureChannels(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(context, CHANNEL_SERVICE)
-            .setSmallIcon(R.drawable.ic_stat_zalux)
-            .setContentTitle("Zalux đang chạy nền")
-            .setContentText("Đang lắng nghe tin nhắn và cuộc gọi mới")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setOngoing(true)
-            .setContentIntent(pi)
-            .build()
     }
 
     fun showMessageNotification(
@@ -130,7 +137,7 @@ object NotificationHelper {
             lastNotifySoundMs = now
             playNotificationSound(context, settings.messageRingtoneUri)
             if (settings.vibrationEnabled) {
-                vibrateOnce(context, 140L)
+                vibrateOnce(context, 120L)
             }
         }
 
@@ -147,11 +154,17 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val shownBody = if (settings.notifyHidePreview) {
+            "Bạn có tin nhắn mới"
+        } else {
+            body.ifBlank { "[Tin nhắn mới]" }
+        }
+
         val notif = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_zalux)
             .setContentTitle(title.ifBlank { "Tin nhắn Zalo" })
-            .setContentText(body.ifBlank { "[Tin nhắn mới]" })
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "[Tin nhắn mới]" }))
+            .setContentText(shownBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(shownBody))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
@@ -203,33 +216,33 @@ object NotificationHelper {
             }
         }
 
-        if (!settings.callRingtoneEnabled || activeCallRingtone?.isPlaying == true) return
+        if (!settings.callRingtoneEnabled || activeCallPlayer?.isPlaying == true || activeCallRingtone?.isPlaying == true) {
+            return
+        }
         stopPreview()
 
-        val uri = parseRingtoneUri(settings.callRingtoneUri)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        runCatching {
-            val ringtone = RingtoneManager.getRingtone(context, uri) ?: return@runCatching
-            ringtone.audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone.isLooping = true
-            }
-            ringtone.play()
-            activeCallRingtone = ringtone
+        val chosen = settings.callRingtoneUri.ifBlank { "ringtone-classic.mp3" }
+        val playedAsset = playAssetMedia(
+            context = context,
+            assetFile = chosen,
+            usage = AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            loop = true,
+        )?.also { activeCallPlayer = it } != null
 
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-                ringRepeatJob?.cancel()
-                ringRepeatJob = scope.launch {
-                    while (isActive) {
-                        delay(1_500L)
-                        if (activeCallRingtone?.isPlaying == false) {
-                            runCatching { activeCallRingtone?.play() }
-                        }
-                    }
+        if (!playedAsset) {
+            val uri = parseRingtoneUri(chosen)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            if (uri != null) {
+                runCatching {
+                    val r = RingtoneManager.getRingtone(context, uri) ?: return@runCatching
+                    r.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) r.isLooping = true
+                    r.play()
+                    activeCallRingtone = r
                 }
             }
         }
@@ -240,8 +253,9 @@ object NotificationHelper {
     }
 
     fun stopCallRinging(context: Context) {
-        ringRepeatJob?.cancel()
-        ringRepeatJob = null
+        runCatching { activeCallPlayer?.stop() }
+        runCatching { activeCallPlayer?.release() }
+        activeCallPlayer = null
         runCatching { activeCallRingtone?.stop() }
         activeCallRingtone = null
         stopVibration(context)
@@ -250,18 +264,28 @@ object NotificationHelper {
         }
     }
 
-    fun previewRingtone(context: Context, uriStr: String, isCall: Boolean) {
+    fun previewRingtone(context: Context, soundPref: String, isCall: Boolean) {
         stopPreview()
-        val uri = parseRingtoneUri(uriStr) ?: RingtoneManager.getDefaultUri(
+        val target = soundPref.ifBlank {
+            if (isCall) "ringtone-classic.mp3" else "noti-pop.mp3"
+        }
+        val usage = if (isCall) AudioAttributes.USAGE_NOTIFICATION_RINGTONE else AudioAttributes.USAGE_NOTIFICATION
+        val assetMp = playAssetMedia(context, target, usage, loop = false)
+        if (assetMp != null) {
+            previewPlayer = assetMp
+            previewStopJob = scope.launch {
+                delay(3_200L)
+                stopPreview()
+            }
+            return
+        }
+        val uri = parseRingtoneUri(target) ?: RingtoneManager.getDefaultUri(
             if (isCall) RingtoneManager.TYPE_RINGTONE else RingtoneManager.TYPE_NOTIFICATION
         ) ?: return
         runCatching {
             val r = RingtoneManager.getRingtone(context, uri) ?: return@runCatching
             r.audioAttributes = AudioAttributes.Builder()
-                .setUsage(
-                    if (isCall) AudioAttributes.USAGE_NOTIFICATION_RINGTONE
-                    else AudioAttributes.USAGE_NOTIFICATION
-                )
+                .setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             r.play()
@@ -276,20 +300,40 @@ object NotificationHelper {
     fun stopPreview() {
         previewStopJob?.cancel()
         previewStopJob = null
+        runCatching { previewPlayer?.stop() }
+        runCatching { previewPlayer?.release() }
+        previewPlayer = null
         runCatching { previewRingtoneObj?.stop() }
         previewRingtoneObj = null
     }
 
-    fun getRingtoneTitle(context: Context, uriStr: String, isCall: Boolean): String {
-        if (uriStr.isBlank()) return "Mặc định hệ thống"
-        val uri = parseRingtoneUri(uriStr) ?: return "Mặc định hệ thống"
+    fun getRingtoneTitle(context: Context, soundPref: String, isCall: Boolean): String {
+        val clean = soundPref.trim()
+        if (clean.isEmpty()) {
+            return if (isCall) "Điện thoại văn phòng (Mặc định)" else "Pop ngắn (Mặc định)"
+        }
+        ZaluxSounds.notiSounds.find { it.file == clean }?.let { return it.name }
+        ZaluxSounds.callRingtones.find { it.file == clean }?.let { return it.name }
+        val uri = parseRingtoneUri(clean) ?: return clean
         return runCatching {
             RingtoneManager.getRingtone(context, uri)?.getTitle(context)?.takeIf { it.isNotBlank() }
-        }.getOrNull() ?: if (isCall) "Nhạc chuông tuỳ chỉnh" else "Âm báo tuỳ chỉnh"
+        }.getOrNull() ?: if (isCall) "Nhạc chuông hệ thống" else "Âm báo hệ thống"
     }
 
-    private fun playNotificationSound(context: Context, customUriStr: String) {
-        val uri = parseRingtoneUri(customUriStr)
+    private fun playNotificationSound(context: Context, soundPref: String) {
+        val target = soundPref.ifBlank { "noti-pop.mp3" }
+        runCatching { activeMsgPlayer?.release() }
+        activeMsgPlayer = null
+        val assetMp = playAssetMedia(context, target, AudioAttributes.USAGE_NOTIFICATION, loop = false)
+        if (assetMp != null) {
+            activeMsgPlayer = assetMp
+            assetMp.setOnCompletionListener { mp ->
+                runCatching { mp.release() }
+                if (activeMsgPlayer === mp) activeMsgPlayer = null
+            }
+            return
+        }
+        val uri = parseRingtoneUri(target)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             ?: return
         runCatching {
@@ -302,9 +346,34 @@ object NotificationHelper {
         }
     }
 
+    private fun playAssetMedia(
+        context: Context,
+        assetFile: String,
+        usage: Int,
+        loop: Boolean,
+    ): MediaPlayer? {
+        if (!assetFile.endsWith(".mp3", ignoreCase = true) || assetFile.contains('/')) return null
+        return runCatching {
+            val afd = context.assets.openFd("sounds/$assetFile")
+            MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(usage)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                isLooping = loop
+                prepare()
+                start()
+            }
+        }.getOrNull()
+    }
+
     private fun parseRingtoneUri(raw: String): Uri? {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
+        if (!trimmed.contains("://")) return null
         return runCatching { Uri.parse(trimmed) }.getOrNull()
     }
 
