@@ -30,6 +30,22 @@ pub fn alias_lookup<'a>(map: &'a HashMap<String, String>, uid: &str, global: &st
         .find_map(|k| map.get(k).map(|a| a.trim()).filter(|a| !a.is_empty()))
 }
 
+/// Thành viên kèm bản sao mang alias (cùng uid) để `@alias` lẫn `@tên gốc` đều khớp mention.
+pub fn members_with_alias_names(
+    members: &[api::GroupMember],
+    aliases: &HashMap<String, String>,
+) -> Vec<api::GroupMember> {
+    let mut out = members.to_vec();
+    out.extend(members.iter().filter_map(|m| {
+        let a = alias_lookup(aliases, &m.uid, &m.global)?;
+        (a != m.name.trim()).then(|| api::GroupMember {
+            name: a.to_string(),
+            ..m.clone()
+        })
+    }));
+    out
+}
+
 pub struct AppStore {
     pub wallpaper: super::wallpaper::Wallpapers,
     pub app_lock: super::app_lock::AppLock,
