@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/zalux.png" alt="Zalux" width="128" />
+</p>
+
 # Zalux (`zalux-r`)
 
 > **Ứng dụng nhắn tin & gọi điện máy tính viết thuần Rust trên GPUI.**  
