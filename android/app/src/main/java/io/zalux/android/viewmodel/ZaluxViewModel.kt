@@ -1606,7 +1606,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                                     val old = cur.threads[idx]
                                     val updated = old.copy(
                                         last = previewText,
-                                        ts = maxOf(old.ts, incoming.ts),
+                                        lastTs = maxOf(old.lastTs, incoming.ts),
                                         unread = if (activeTid == tid && appInForeground) 0 else if (!incoming.fromMe) old.unread + 1 else old.unread,
                                     )
                                     val nextList = cur.threads.toMutableList().apply {
