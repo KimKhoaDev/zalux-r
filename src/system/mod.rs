@@ -29,6 +29,21 @@ pub fn is_quitting() -> bool {
     QUITTING.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+pub const QUIT_CONFIRM_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+static LAST_QUIT_PRESS: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn quit_press_confirmed(now: std::time::Instant, last_press: &mut Option<std::time::Instant>) -> bool {
+    let confirmed = last_press.is_some_and(|prev| now.duration_since(prev) <= QUIT_CONFIRM_WINDOW);
+    *last_press = if confirmed { None } else { Some(now) };
+    confirmed
+}
+
+pub fn register_quit_press() -> bool {
+    let mut last_press = LAST_QUIT_PRESS.lock().unwrap_or_else(|e| e.into_inner());
+    quit_press_confirmed(std::time::Instant::now(), &mut last_press)
+}
+
 // ---------------------------------------------------------------------------
 // Gate "mở modal" lúc khởi động
 // ---------------------------------------------------------------------------
@@ -286,6 +301,25 @@ pub fn window_focused() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn second_quit_press_within_window_confirms() {
+        let start = std::time::Instant::now();
+        let mut last_press = None;
+        assert!(!quit_press_confirmed(start, &mut last_press));
+        assert!(quit_press_confirmed(start + std::time::Duration::from_secs(1), &mut last_press));
+        assert!(last_press.is_none());
+    }
+
+    #[test]
+    fn quit_press_after_window_does_not_confirm() {
+        let start = std::time::Instant::now();
+        let mut last_press = None;
+        assert!(!quit_press_confirmed(start, &mut last_press));
+        let late = start + QUIT_CONFIRM_WINDOW + std::time::Duration::from_millis(1);
+        assert!(!quit_press_confirmed(late, &mut last_press));
+        assert!(quit_press_confirmed(late + std::time::Duration::from_millis(500), &mut last_press));
+    }
 
     #[test]
     fn hidden_start_requires_opt_in_session_and_tray() {

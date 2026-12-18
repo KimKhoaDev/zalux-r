@@ -770,8 +770,18 @@ fn main() {
             ]);
             let store_quit = store.clone();
             cx.on_action(move |_: &AppQuit, cx| {
-                store_quit.update(cx, |_, cx| {
-                    cx.emit(app::AppEvent::QuitApp);
+                let no_visible_window = cx.windows().is_empty();
+                store_quit.update(cx, |s, cx| {
+                    if no_visible_window || system::register_quit_press() {
+                        cx.emit(app::AppEvent::QuitApp);
+                    } else {
+                        let lang = s.lang();
+                        s.show_toast(
+                            i18n::t(lang, "Nhấn Cmd+Q lần nữa để thoát", "Press Cmd+Q again to quit"),
+                            false,
+                            cx,
+                        );
+                    }
                 });
             });
             let store_settings = store.clone();
