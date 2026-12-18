@@ -617,7 +617,7 @@ fun SettingsScreen(
                                 onClick = onShrinkRam,
                             )
                             SettingsActionChip(
-                                icon = Icons.Rounded.CloudUpload,
+                                icon = Icons.Rounded.Sync,
                                 label = "Kiểm tra cập nhật",
                                 primary = false,
                                 onClick = onCheckUpdate,
