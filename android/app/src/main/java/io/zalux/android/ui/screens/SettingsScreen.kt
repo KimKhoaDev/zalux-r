@@ -99,6 +99,7 @@ fun SettingsScreen(
     onSyncQuick: () -> Unit,
     onSyncFull: () -> Unit,
     onSyncCancel: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onShrinkRam: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -614,6 +615,12 @@ fun SettingsScreen(
                                 label = "Dọn RAM",
                                 primary = false,
                                 onClick = onShrinkRam,
+                            )
+                            SettingsActionChip(
+                                icon = Icons.Rounded.CloudUpload,
+                                label = "Kiểm tra cập nhật",
+                                primary = false,
+                                onClick = onCheckUpdate,
                             )
                         }
                     }

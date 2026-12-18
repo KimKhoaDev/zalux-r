@@ -406,6 +406,7 @@ private fun HomeTabsStage(
                     onSyncQuick = { vm.startSync(full = false) },
                     onSyncFull = { vm.startSync(full = true) },
                     onSyncCancel = { vm.cancelSync() },
+                    onCheckUpdate = { vm.checkForUpdates(manual = true) },
                     onShrinkRam = {
                         ZaloBridge.nativeShrinkMemory()
                         vm.showToast("Đã giải phóng bộ nhớ đệm")
@@ -629,6 +630,52 @@ private fun HomeTabsStage(
                         vm.callInvite(prof.uid, prof.name, isGroup = false)
                     },
                     onAddFriend = { vm.sendFriendRequest(prof.uid) },
+                )
+            }
+
+            state.updateInfo?.let { upd ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.dismissUpdateDialog() },
+                    title = { Text("Có bản cập nhật mới (${upd.tag})") },
+                    text = {
+                        androidx.compose.foundation.layout.Column {
+                            if (upd.notes.isNotBlank()) {
+                                Text(
+                                    text = upd.notes.take(360),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            if (state.updateDownloading) {
+                                Text(
+                                    text = "Đang tải APK: ${state.updateProgress}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { state.updateProgress / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            enabled = !state.updateDownloading,
+                            onClick = { vm.downloadAndInstallUpdate() },
+                        ) {
+                            Text(if (state.updateDownloading) "Đang tải..." else "Cập nhật ngay")
+                        }
+                    },
+                    dismissButton = {
+                        if (!state.updateDownloading) {
+                            androidx.compose.material3.TextButton(onClick = { vm.dismissUpdateDialog() }) {
+                                Text("Để sau")
+                            }
+                        }
+                    },
                 )
             }
 

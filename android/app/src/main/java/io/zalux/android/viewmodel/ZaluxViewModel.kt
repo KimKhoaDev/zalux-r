@@ -37,6 +37,8 @@ import io.zalux.android.model.WatchModePref
 import io.zalux.android.media.CallMediaEngine
 import io.zalux.android.notify.NotificationHelper
 import io.zalux.android.storage.VaultStorage
+import io.zalux.android.update.UpdateChecker
+import io.zalux.android.update.UpdateInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -95,6 +97,10 @@ data class ZaluxUiState(
     val friendsLoading: Boolean = false,
     val call: CallOverlay? = null,
     val sync: SyncState = SyncState(),
+    val updateInfo: UpdateInfo? = null,
+    val updateChecking: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateProgress: Int = 0,
     val toast: String? = null,
     val bootError: String? = null,
 )
@@ -417,6 +423,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             refreshThreads()
             loadDisplaySeen()
             refreshVaultStatus()
+            checkForUpdates(manual = false)
         }
     }
 
@@ -1339,6 +1346,51 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             ZaloBridge.nativeSyncCancel()
         }
         _state.update { it.copy(sync = SyncState()) }
+    }
+
+    fun checkForUpdates(manual: Boolean = false) {
+        if (_state.value.updateChecking || _state.value.updateDownloading) return
+        _state.update { it.copy(updateChecking = true) }
+        viewModelScope.launch {
+            val res = UpdateChecker.checkLatestRelease(getApplication())
+            _state.update { it.copy(updateChecking = false) }
+            res.onSuccess { info ->
+                if (info != null) {
+                    _state.update { it.copy(updateInfo = info) }
+                } else if (manual) {
+                    showToast("Bạn đang dùng phiên bản mới nhất!")
+                }
+            }.onFailure { err ->
+                if (manual) showToast("Không kiểm tra được cập nhật: ${err.message ?: ""}")
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!_state.value.updateDownloading) {
+            _state.update { it.copy(updateInfo = null) }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = _state.value.updateInfo ?: return
+        if (_state.value.updateDownloading) return
+        _state.update { it.copy(updateDownloading = true, updateProgress = 0) }
+        viewModelScope.launch {
+            val res = UpdateChecker.downloadAndInstall(getApplication(), info.downloadUrl) { pct ->
+                _state.update { it.copy(updateProgress = pct) }
+            }
+            _state.update { it.copy(updateDownloading = false) }
+            res.onSuccess { launched ->
+                if (!launched) {
+                    showToast("Hãy cấp quyền cài đặt từ nguồn này rồi nhấn Cập nhật lại")
+                } else {
+                    _state.update { it.copy(updateInfo = null) }
+                }
+            }.onFailure { err ->
+                showToast("Lỗi tải bản cập nhật: ${err.message ?: ""}")
+            }
+        }
     }
 
     fun logout(wipe: Boolean = true) {
