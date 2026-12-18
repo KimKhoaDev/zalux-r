@@ -67,6 +67,11 @@ fn hostname() -> String {
             }
         }
     }
+    #[cfg(target_os = "android")]
+    {
+        return "Zalux Android".to_string();
+    }
+    #[cfg(not(target_os = "android"))]
     "Zalux".to_string()
 }
 

@@ -23,10 +23,12 @@ use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const KEYRING_SERVICE: &str = "me.zalo.lite.unofficial";
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const MASTER_KEY_USER: &str = "master_key_v1";
+#[cfg(target_os = "android")]
+static ANDROID_DATA_DIR: OnceLock<Mutex<Option<std::path::PathBuf>>> = OnceLock::new();
 const HKDF_SALT: &[u8] = b"zalux-r-vault-v1";
 const ARGON2_PREFIX: &str = "argon2id$";
 
@@ -42,6 +44,20 @@ static KEYRING_UNAVAILABLE_REASON: OnceLock<Mutex<Option<String>>> = OnceLock::n
 
 fn reason_lock() -> &'static Mutex<Option<String>> {
     KEYRING_UNAVAILABLE_REASON.get_or_init(|| Mutex::new(None))
+}
+
+/// Ghi nhận thư mục dữ liệu app-private trên Android để lưu `master_key` an toàn
+/// trong sandbox của ứng dụng (`filesDir`, quyền `0700` theo UID).
+pub fn set_android_data_dir(dir: &Path) {
+    #[cfg(target_os = "android")]
+    {
+        let lock = ANDROID_DATA_DIR.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = lock.lock() {
+            *g = Some(dir.to_path_buf());
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = dir;
 }
 
 /// Bật/tắt quyền lưu trữ không mã hoá khi OS Keyring vắng mặt (chỉ bật khi người dùng chủ động xác nhận).
@@ -172,7 +188,7 @@ pub fn try_load_or_create_master_key() -> Result<[u8; 32], String> {
         return Err("OS Keyring bị vô hiệu hoá trong #[cfg(test)]".to_string());
     }
 
-    #[cfg(not(test))]
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         if let Ok(g) = cache_lock().lock() {
             if let Some(k) = *g {
@@ -194,6 +210,72 @@ pub fn try_load_or_create_master_key() -> Result<[u8; 32], String> {
         }
         record_keyring_unavailable(None);
         Ok(key)
+    }
+
+    #[cfg(all(not(test), target_os = "android"))]
+    {
+        if let Ok(g) = cache_lock().lock() {
+            if let Some(k) = *g {
+                return Ok(k);
+            }
+        }
+        let dir = ANDROID_DATA_DIR
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| "Android data_dir chưa được khởi tạo".to_string())?;
+        let key_path = dir.join(".vault_master_key");
+        let key = load_or_create_master_key_with(
+            || match std::fs::read_to_string(&key_path) {
+                Ok(hex) => Ok(Some(hex)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(format!("đọc khoá Android vault: {e}")),
+            },
+            |hex_fresh| {
+                use std::io::Write as _;
+                use std::os::unix::fs::OpenOptionsExt as _;
+                if let Some(parent) = key_path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("tạo thư mục vault: {e}"))?;
+                    set_dir_mode_0700(parent);
+                }
+                let tmp = dir.join(".vault_master_key.tmp");
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp)
+                    .map_err(|e| format!("mở khoá Android vault: {e}"))?;
+                f.write_all(hex_fresh.as_bytes())
+                    .and_then(|()| f.sync_all())
+                    .map_err(|e| format!("ghi khoá Android vault: {e}"))?;
+                drop(f);
+                std::fs::rename(&tmp, &key_path)
+                    .map_err(|e| format!("lưu khoá Android vault: {e}"))?;
+                set_file_mode_0600(&key_path);
+                Ok(())
+            },
+        )?;
+        if let Ok(mut g) = cache_lock().lock() {
+            *g = Some(key);
+        }
+        record_keyring_unavailable(None);
+        Ok(key)
+    }
+
+    #[cfg(all(
+        not(test),
+        not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "android"
+        ))
+    ))]
+    {
+        Err("Nền tảng này chưa hỗ trợ OS Keyring".to_string())
     }
 }
 

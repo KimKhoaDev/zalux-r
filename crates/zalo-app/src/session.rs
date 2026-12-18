@@ -16,9 +16,9 @@ use zalo_core::qr::{self, HttpClient};
 
 use crate::core::AppCore;
 
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const KEYRING_SERVICE: &str = "me.zalo.lite.unofficial";
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const KEYRING_USER: &str = "session";
 const SESSION_FILE: &str = "session.json";
 
@@ -82,18 +82,18 @@ pub fn session_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SESSION_FILE)
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn keyring_entry() -> Result<keyring::Entry, keyring::Error> {
     keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
 }
 
 /// Đọc secret bản cũ (`user="session"`) từ keyring để migrate mượt sang `master_key_v1`.
 fn load_legacy_secret() -> Option<String> {
-    #[cfg(test)]
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", target_os = "windows"))))]
     {
         return None;
     }
-    #[cfg(not(test))]
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let entry = keyring_entry().ok()?;
         match entry.get_password() {
@@ -104,7 +104,7 @@ fn load_legacy_secret() -> Option<String> {
 }
 
 fn clear_legacy_secret() {
-    #[cfg(not(test))]
+    #[cfg(all(not(test), any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         if let Ok(e) = keyring_entry() {
             let _ = e.delete_credential();

@@ -1,0 +1,83 @@
+[package]
+name = "zalo-android"
+version = "1.3.0"
+edition = "2021"
+description = "Zalux Rush - native Rust Android client for Zalo (Android 7+ phones & smartwatches)"
+license = "GPL-3.0-only"
+
+[lib]
+name = "zalo_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zalo-app = { path = "../zalo-app" }
+zalo-core = { path = "../zalo-core" }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }
+egui = "0.38"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+winit = { version = "0.30", default-features = false }
+
+[package.metadata.android]
+package = "io.zalux.android"
+build_targets = ["aarch64-linux-android", "armv7-linux-androideabi"]
+resources = "res"
+apk_name = "zalux-android"
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Zalux"
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+uses_cleartext_traffic = false
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECORD_AUDIO"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CAMERA"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MODIFY_AUDIO_SETTINGS"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WAKE_LOCK"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.type.watch"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.camera"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.camera.autofocus"
+required = false
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.microphone"
+required = false

@@ -3,6 +3,13 @@ members = [
     "crates/zalo-core",
     "crates/zalo-app",
     "crates/zalo-media",
+    "crates/zalo-android",
+]
+default-members = [
+    ".",
+    "crates/zalo-core",
+    "crates/zalo-app",
+    "crates/zalo-media",
 ]
 exclude = [
     "crates/xim-ctext-patch",

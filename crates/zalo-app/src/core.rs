@@ -111,6 +111,7 @@ impl AppCore {
         std::fs::create_dir_all(&data_dir).map_err(|e| {
             format!("tạo thư mục dữ liệu {}: {e}", data_dir.display())
         })?;
+        crate::vault::set_android_data_dir(&data_dir);
         // Siết quyền 0700/0600 cho thư mục dữ liệu, tệp log & xoá tệp cookie dạng rõ tồn đọng từ bản cũ.
         crate::vault::harden_data_dir(&data_dir);
         // Nếu đã có `session.json` kèm `uid`, mở thẳng DB riêng `<data_dir>/accounts/<uid>/zalo-lite.db`
@@ -764,6 +765,15 @@ pub fn default_data_dir() -> Result<PathBuf, String> {
                 .join("Library")
                 .join("Application Support")
                 .join("me.zalo.lite.unofficial"));
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(p) = std::env::var_os("ZALUX_DATA_DIR")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            return Ok(p);
         }
     }
     let xdg = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);

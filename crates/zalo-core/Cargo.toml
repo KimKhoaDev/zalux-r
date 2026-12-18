@@ -26,15 +26,23 @@ thiserror = "2"
 rand = "0.8"
 hex = "0.4"
 flate2 = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls", "cookies", "socks", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "socks", "system-proxy"] }
 tokio-socks = "0.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
 tungstenite = "0.21"
-tokio-tungstenite = { version = "0.21", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.21" }
 futures-util = "0.3"
 uuid = { version = "1", features = ["v4"] }
 getrandom = "0.3"
 zstd = "0.13"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+tokio-tungstenite = { version = "0.21", features = ["rustls-tls-native-roots"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio-tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
