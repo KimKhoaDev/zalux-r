@@ -1893,6 +1893,10 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     });
 
                     if let Some(idx) = dup_idx {
+                        // Echo tin của mình mang giờ máy chủ: thay giờ tạm theo đồng hồ máy.
+                        if m.mine && !m.pending && !m.id.is_empty() && m.ts > 0 {
+                            s.messages[idx].ts = m.ts;
+                        }
                         merge_duplicate_message(&mut s.messages[idx], m);
                         dedupe_messages(&mut s.messages);
                         s.messages.sort_by_key(|x| x.ts);
@@ -2131,6 +2135,42 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     })
                     .detach();
                 }
+            }
+        }
+        "retime" => {
+            let mid = payload.get("msgId").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let cid = payload
+                .get("cliMsgId")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let ts = payload.get("ts").and_then(|x| x.as_i64()).unwrap_or(0);
+            if ts > 0 && (!mid.is_empty() || !cid.is_empty()) {
+                store.update(cx, |s, cx| {
+                    if s.active.as_deref() != Some(tid.as_str()) {
+                        return;
+                    }
+                    let Some(idx) = s.messages.iter().position(|x| {
+                        (!mid.is_empty() && x.id == mid) || (!cid.is_empty() && x.cli_id == cid)
+                    }) else {
+                        return;
+                    };
+                    let old = std::mem::replace(&mut s.messages[idx].ts, ts);
+                    if old == ts {
+                        return;
+                    }
+                    s.messages.sort_by_key(|m| m.ts);
+                    s.bump_messages_rev();
+                    if let Some(t) = s.threads.iter_mut().find(|t| t.id == tid && t.last_ts == old) {
+                        t.last_ts = ts;
+                    }
+                    if !s.has_newer {
+                        api::update_thread_msg_cache(&tid, &s.messages);
+                    } else {
+                        api::invalidate_thread_msg_cache(&tid);
+                    }
+                    cx.notify();
+                });
             }
         }
         "clear_unread" => {
