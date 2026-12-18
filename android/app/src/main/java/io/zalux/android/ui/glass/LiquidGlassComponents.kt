@@ -1,27 +1,13 @@
 package io.zalux.android.ui.glass
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -30,7 +16,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -41,216 +26,167 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
-import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import io.zalux.android.ui.theme.LocalZaluxColors
-import kotlin.math.roundToInt
 
 /**
- * Full-screen ambient background recorded into a [LayerBackdrop] so all
- * Liquid Glass cards, top bars, bubbles, and bottom pill docks refract it live.
+ * Hardware capability + user preference check for Kyant0 live backdrop shaders.
+ * Blur requires Android 12+ (API 31); Lens dispersion requires Android 13+ (API 33).
+ */
+fun canUseLiveGlass(userEnabled: Boolean): Boolean =
+    userEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+/**
+ * Ambient gradient + orb background.
+ * Screens place scrollable content + this background inside `.layerBackdrop(contentBackdrop)` so
+ * ONLY floating chrome overlays refract live scrolling pixels — keeping LazyColumn at 60/120fps.
  */
 @Composable
-fun AmbientGlassContainer(
-    glassEnabled: Boolean,
-    content: @Composable BoxScope.(backdrop: Backdrop) -> Unit,
+fun AmbientGlassBackground(
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalZaluxColors.current
-    val backdrop = rememberLayerBackdrop()
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(Brush.verticalGradient(colors = listOf(colors.bgTop, colors.bgBottom)))
+                if (!colors.isPureOled) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.orbPrimary.copy(alpha = if (colors.isDark) 0.44f else 0.34f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.16f, size.height * 0.14f),
+                            radius = size.maxDimension * 0.54f,
+                        ),
+                        center = Offset(size.width * 0.16f, size.height * 0.14f),
+                        radius = size.maxDimension * 0.54f,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.orbSecondary.copy(alpha = if (colors.isDark) 0.32f else 0.28f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.86f, size.height * 0.72f),
+                            radius = size.maxDimension * 0.50f,
+                        ),
+                        center = Offset(size.width * 0.86f, size.height * 0.72f),
+                        radius = size.maxDimension * 0.50f,
+                    )
+                }
+            }
+    )
+}
 
+/**
+ * Root container recording its entire [scrollableContent] layer into a single [Backdrop]
+ * so [floatingOverlay] elements (TopBar, LiquidBottomTabs, Composer, Dialogs) genuinely refract
+ * scrolling conversations and photos underneath.
+ */
+@Composable
+fun LiquidGlassStage(
+    glassEnabled: Boolean,
+    scrollableContent: @Composable BoxScope.() -> Unit,
+    floatingOverlay: @Composable BoxScope.(backdrop: Backdrop) -> Unit,
+) {
+    val backdrop = rememberLayerBackdrop()
+    val liveGlass = canUseLiveGlass(glassEnabled)
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (glassEnabled) Modifier.layerBackdrop(backdrop) else Modifier)
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(colors.bgTop, colors.bgBottom)
-                        )
-                    )
-                    if (!colors.isPureOled) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    colors.orbPrimary.copy(alpha = if (colors.isDark) 0.42f else 0.35f),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width * 0.18f, size.height * 0.14f),
-                                radius = size.maxDimension * 0.52f,
-                            ),
-                            center = Offset(size.width * 0.18f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.52f,
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    colors.orbSecondary.copy(alpha = if (colors.isDark) 0.30f else 0.28f),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width * 0.85f, size.height * 0.72f),
-                                radius = size.maxDimension * 0.48f,
-                            ),
-                            center = Offset(size.width * 0.85f, size.height * 0.72f),
-                            radius = size.maxDimension * 0.48f,
-                        )
-                    }
-                }
-        )
-        content(backdrop)
+                .then(if (liveGlass) Modifier.layerBackdrop(backdrop) else Modifier),
+        ) {
+            AmbientGlassBackground()
+            scrollableContent()
+        }
+        floatingOverlay(backdrop)
     }
 }
 
+/**
+ * Floating chrome surface (Top Bar, Composer, Modals) with authentic Kyant0 refraction & blur.
+ * Never use inside scrolling LazyColumn items — use [FastCard] for list rows and bubbles.
+ */
 @Composable
-fun LiquidGlassSurface(
+fun FloatingGlassSurface(
     backdrop: Backdrop,
     glassEnabled: Boolean,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedRectangle(22f.dp),
-    surfaceColor: Color = LocalZaluxColors.current.glassSurface,
-    borderColor: Color = LocalZaluxColors.current.glassBorder,
+    shape: Shape = RoundedRectangle(22.dp),
     blurRadius: Dp = 14.dp,
-    refractionHeight: Dp = 10.dp,
+    refractionHeight: Dp = 12.dp,
     refractionAmount: Dp = 20.dp,
+    tintColor: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    if (glassEnabled) {
+    val colors = LocalZaluxColors.current
+    val surfaceColor = tintColor ?: if (colors.isDark) {
+        Color(0xFF141D30).copy(alpha = 0.56f)
+    } else {
+        Color(0xFFFAFBFD).copy(alpha = 0.62f)
+    }
+
+    if (canUseLiveGlass(glassEnabled)) {
         Box(
-            modifier = modifier.drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    blur(blurRadius.toPx())
-                    lens(refractionHeight.toPx(), refractionAmount.toPx())
-                },
-                highlight = { Highlight.Default.copy(alpha = 0.75f) },
-                shadow = { Shadow.Default.copy(alpha = 0.35f) },
-                onDrawSurface = {
-                    drawRect(surfaceColor)
-                },
-            ),
+            modifier = modifier
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { shape },
+                    highlight = { Highlight.Default.copy(alpha = 0.55f) },
+                    shadow = {
+                        Shadow(
+                            radius = 12.dp,
+                            color = Color.Black.copy(alpha = if (colors.isDark) 0.34f else 0.12f),
+                        )
+                    },
+                    effects = {
+                        vibrancy()
+                        blur(blurRadius.toPx())
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            lens(refractionHeight.toPx(), refractionAmount.toPx())
+                        }
+                    },
+                    onDrawSurface = { drawRect(surfaceColor) },
+                ),
             content = content,
         )
     } else {
         Box(
             modifier = modifier
                 .clip(shape)
-                .background(surfaceColor)
-                .border(0.8.dp, borderColor, shape),
+                .background(if (colors.isDark) colors.glassElevated else Color.White.copy(alpha = 0.90f))
+                .border(0.75.dp, colors.glassBorder, shape),
             content = content,
         )
     }
 }
 
+/**
+ * Zero-shader fast card for scrolling rows, message bubbles, contact cards, and watch tiles.
+ */
 @Composable
-fun LiquidGlassPillButton(
-    onClick: () -> Unit,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
+fun FastCard(
     modifier: Modifier = Modifier,
-    tint: Color = LocalZaluxColors.current.accent,
-    enabled: Boolean = true,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val alpha = if (enabled) 1f else 0.45f
-    val pillShape = Capsule()
-    val interaction = remember { MutableInteractionSource() }
-
-    val glassMod = if (glassEnabled) {
-        Modifier.drawBackdrop(
-            backdrop = backdrop,
-            shape = { pillShape },
-            effects = {
-                vibrancy()
-                blur(8f.dp.toPx())
-                lens(8f.dp.toPx(), 18f.dp.toPx())
-            },
-            highlight = { Highlight.Default.copy(alpha = 0.85f) },
-            onDrawSurface = {
-                drawRect(tint.copy(alpha = 0.78f * alpha))
-            },
-        )
-    } else {
-        Modifier
-            .clip(pillShape)
-            .background(tint.copy(alpha = 0.9f * alpha))
-            .border(0.8.dp, Color.White.copy(alpha = 0.25f), pillShape)
-    }
-
-    Row(
-        modifier = modifier
-            .then(glassMod)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        content = content,
-    )
-}
-
-@Composable
-fun LiquidGlassBottomTabs(
-    selectedIndex: Int,
-    tabsCount: Int,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
+    shape: Shape = RoundedRectangle(18.dp),
+    surfaceColor: Color? = null,
+    borderColor: Color? = null,
+    onClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val pillShape = Capsule()
-    val slideOffset = remember { Animatable(selectedIndex.toFloat()) }
+    val fill = surfaceColor ?: colors.glassSurface
+    val border = borderColor ?: colors.glassBorder
 
-    LaunchedEffect(selectedIndex) {
-        slideOffset.animateTo(
-            targetValue = selectedIndex.toFloat(),
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-        )
-    }
-
-    LiquidGlassSurface(
-        backdrop = backdrop,
-        glassEnabled = glassEnabled,
-        shape = pillShape,
-        surfaceColor = colors.glassElevated,
-        blurRadius = 18.dp,
-        refractionHeight = 14.dp,
-        refractionAmount = 28.dp,
-        modifier = modifier.height(58.dp),
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-        ) {
-            val tabWidth = maxWidth / tabsCount.coerceAtLeast(1)
-            val indicatorX = with(androidx.compose.ui.platform.LocalDensity.current) {
-                (slideOffset.value * tabWidth.toPx()).roundToInt()
-            }
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(indicatorX, 0) }
-                    .width(tabWidth)
-                    .height(50.dp)
-                    .clip(pillShape)
-                    .background(colors.accent.copy(alpha = if (colors.isDark) 0.28f else 0.16f))
-                    .border(
-                        width = 0.8.dp,
-                        color = colors.accent.copy(alpha = 0.45f),
-                        shape = pillShape,
-                    )
-            )
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content,
-            )
-        }
-    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(fill)
+            .border(0.6.dp, border, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        content = content,
+    )
 }

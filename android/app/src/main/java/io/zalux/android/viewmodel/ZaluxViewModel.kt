@@ -4,25 +4,32 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.zalux.android.bridge.EventCallback
 import io.zalux.android.bridge.PhotoCache
+import io.zalux.android.bridge.VoicePlayer
 import io.zalux.android.bridge.ZaloBridge
 import io.zalux.android.model.AppScreen
 import io.zalux.android.model.CallOverlay
 import io.zalux.android.model.FriendItem
+import io.zalux.android.model.FriendRequestItem
+import io.zalux.android.model.GroupInfoData
 import io.zalux.android.model.JsonParsers
 import io.zalux.android.model.MainTab
 import io.zalux.android.model.MeProfile
 import io.zalux.android.model.MessageItem
+import io.zalux.android.model.PinnedMessageItem
 import io.zalux.android.model.QrState
-import io.zalux.android.model.QuotePreview
 import io.zalux.android.model.RoundInsetPref
+import io.zalux.android.model.SearchMessageResult
 import io.zalux.android.model.SyncState
 import io.zalux.android.model.ThemePref
+import io.zalux.android.model.ThreadFilterTab
 import io.zalux.android.model.ThreadItem
 import io.zalux.android.model.UiSettings
+import io.zalux.android.model.UserProfileData
 import io.zalux.android.model.WatchModePref
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,12 +41,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+@Immutable
 data class ZaluxUiState(
     val screen: AppScreen = AppScreen.Booting,
     val activeTab: MainTab = MainTab.Chats,
+    val threadFilterTab: ThreadFilterTab = ThreadFilterTab.All,
     val settings: UiSettings = UiSettings(),
     val me: MeProfile = MeProfile(),
     val qr: QrState = QrState(),
@@ -50,12 +60,26 @@ data class ZaluxUiState(
     val selectedThreadId: String? = null,
     val messages: List<MessageItem> = emptyList(),
     val messagesLoading: Boolean = false,
-    val composerText: String = "",
+    val loadingOlder: Boolean = false,
+    val scrollToBottomNonce: Int = 0,
+    val pinnedMessages: List<PinnedMessageItem> = emptyList(),
     val replyTo: MessageItem? = null,
     val actionMessage: MessageItem? = null,
+    val forwardMessage: MessageItem? = null,
     val lightboxUrl: String? = null,
     val typingThreadId: String? = null,
+    val playingVoiceKey: String? = null,
+    val searchOpen: Boolean = false,
+    val searchQuery: String = "",
+    val searchResults: List<SearchMessageResult> = emptyList(),
+    val searchLoading: Boolean = false,
+    val groupInfoDialog: GroupInfoData? = null,
+    val userProfileDialog: UserProfileData? = null,
+    val createPollOpen: Boolean = false,
     val friends: List<FriendItem> = emptyList(),
+    val friendRequests: List<FriendRequestItem> = emptyList(),
+    val phoneLookupResult: UserProfileData? = null,
+    val phoneLookupError: String? = null,
     val friendsFilter: String = "",
     val friendsLoading: Boolean = false,
     val call: CallOverlay? = null,
@@ -72,12 +96,14 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     private var periodicJob: Job? = null
     private var toastJob: Job? = null
+    private var localThreadsDebounceJob: Job? = null
+    private var searchJob: Job? = null
     private var lastSyncThreadReloadMs: Long = 0L
     private var seenFirstSyncChunk: Boolean = false
 
     private val callback = object : EventCallback {
         override fun onEvent(event: String, payloadJson: String) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.Default) {
                 handleCoreEvent(event, payloadJson)
             }
         }
@@ -85,6 +111,11 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         boot()
+    }
+
+    override fun onCleared() {
+        VoicePlayer.stop()
+        super.onCleared()
     }
 
     private fun loadSettings(): UiSettings {
@@ -170,6 +201,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             loadLocalThreads()
             loadOwnProfile()
             refreshThreads()
+            loadDisplaySeen()
         }
     }
 
@@ -208,61 +240,28 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val err = res.optString("error", "Không lấy được mã QR")
                 _state.update {
-                    it.copy(qr = it.qr.copy(loading = false, error = err, statusText = err))
+                    it.copy(
+                        qr = it.qr.copy(
+                            statusText = err,
+                            error = err,
+                            loading = false,
+                        )
+                    )
                 }
             }
         }
     }
 
-    private suspend fun loadOwnProfile() {
-        val res = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeOwnProfile()) }
-        if (res.optBoolean("ok", false)) {
-            _state.update {
-                it.copy(
-                    me = MeProfile(
-                        uid = res.optString("uid", it.me.uid),
-                        name = res.optString("name", it.me.name),
-                        avatar = res.optString("avatar", it.me.avatar),
-                        phone = res.optString("phone", it.me.phone),
-                        status = res.optString("status", it.me.status),
-                    )
-                )
-            }
-        }
-    }
-
-    private suspend fun loadLocalThreads() {
-        val res = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeThreadsLocal()) }
-        val local = JsonParsers.parseThreads(res.optJSONArray("threads"))
-        if (local.isNotEmpty()) {
-            _state.update { it.copy(threads = local) }
-        }
-    }
-
-    fun refreshThreads(silent: Boolean = false) {
-        if (!silent) {
-            _state.update { it.copy(threadsLoading = true, threadsError = null) }
-        }
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeThreadsRemote()) }
-            val list = JsonParsers.parseThreads(res.optJSONArray("threads"))
-            val ok = res.optBoolean("ok", false)
-            val err = res.optString("error", "").takeIf { it.isNotEmpty() && !ok }
-            _state.update { cur ->
-                cur.copy(
-                    threads = if (list.isNotEmpty() || ok) list else cur.threads,
-                    threadsLoading = false,
-                    threadsError = if (silent) cur.threadsError else err,
-                )
-            }
-        }
-    }
-
-    fun selectTab(tab: MainTab) {
+    fun setActiveTab(tab: MainTab) {
         _state.update { it.copy(activeTab = tab) }
-        if (tab == MainTab.Contacts && _state.value.friends.isEmpty() && !_state.value.friendsLoading) {
-            loadFriends(force = false)
+        if (tab == MainTab.Contacts) {
+            if (_state.value.friends.isEmpty()) loadFriends(force = false)
+            if (_state.value.friendRequests.isEmpty()) loadFriendRequests()
         }
+    }
+
+    fun setThreadFilterTab(tab: ThreadFilterTab) {
+        _state.update { it.copy(threadFilterTab = tab) }
     }
 
     fun setThreadFilter(q: String) {
@@ -273,201 +272,351 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(friendsFilter = q) }
     }
 
+    fun loadOwnProfile() {
+        viewModelScope.launch {
+            val (me, ok) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeOwnProfile())
+                if (!obj.optBoolean("ok", false)) return@withContext null to false
+                MeProfile(
+                    uid = obj.optString("uid", ""),
+                    name = obj.optString("name", ""),
+                    avatar = obj.optString("avatar", ""),
+                    phone = obj.optString("phone", ""),
+                    status = obj.optString("status", ""),
+                ) to true
+            }
+            if (ok && me != null) {
+                _state.update { cur -> cur.copy(me = me) }
+            }
+        }
+    }
+
+    fun scheduleLocalThreadsReload() {
+        localThreadsDebounceJob?.cancel()
+        localThreadsDebounceJob = viewModelScope.launch {
+            delay(250L)
+            loadLocalThreads()
+        }
+    }
+
+    suspend fun loadLocalThreads() {
+        val list = withContext(Dispatchers.IO) {
+            val obj = parseObj(ZaloBridge.nativeThreadsLocal())
+            withContext(Dispatchers.Default) {
+                JsonParsers.parseThreads(obj.optJSONArray("threads"))
+            }
+        }
+        if (list.isNotEmpty()) {
+            _state.update { it.copy(threads = list, threadsError = null) }
+        }
+    }
+
+    fun refreshThreads(silent: Boolean = false) {
+        if (!silent) {
+            _state.update { it.copy(threadsLoading = true, threadsError = null) }
+        }
+        viewModelScope.launch {
+            val (list, ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeThreadsRemote())
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseThreads(obj.optJSONArray("threads"))
+                }
+                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            }
+            _state.update { cur ->
+                val merged = if (list.isNotEmpty()) list else cur.threads
+                cur.copy(
+                    threads = merged,
+                    threadsLoading = false,
+                    threadsError = if (!ok && !silent) err.ifBlank { null } else null,
+                )
+            }
+        }
+    }
+
     fun openThread(threadId: String) {
+        VoicePlayer.stop()
         _state.update { cur ->
             cur.copy(
-                activeTab = MainTab.Chats,
                 selectedThreadId = threadId,
-                actionMessage = null,
-                replyTo = null,
+                messages = if (cur.selectedThreadId == threadId) cur.messages else emptyList(),
                 messagesLoading = true,
-                threads = cur.threads.map { t ->
-                    if (t.id == threadId) t.copy(unread = 0) else t
-                },
+                pinnedMessages = if (cur.selectedThreadId == threadId) cur.pinnedMessages else emptyList(),
+                replyTo = null,
+                actionMessage = null,
+                typingThreadId = null,
+                playingVoiceKey = null,
+                searchOpen = false,
             )
         }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { ZaloBridge.nativeMarkRead(threadId) }
-            val localRes = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeHistoryLocal(threadId, 0L, 50))
+            val localMsgs = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeHistoryLocal(threadId, 0L, 60))
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
+                }
             }
-            val localMsgs = JsonParsers.parseMessages(localRes.optJSONArray("messages"))
-            if (_state.value.selectedThreadId == threadId) {
-                _state.update { it.copy(messages = localMsgs) }
+            if (_state.value.selectedThreadId == threadId && localMsgs.isNotEmpty()) {
+                _state.update { cur ->
+                    cur.copy(
+                        messages = localMsgs,
+                        messagesLoading = false,
+                        scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+                    )
+                }
             }
 
-            val remoteRes = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeHistoryRemote(threadId, 0L, 50))
+            withContext(Dispatchers.IO) {
+                ZaloBridge.nativeMarkRead(threadId)
             }
-            val remoteMsgs = JsonParsers.parseMessages(remoteRes.optJSONArray("messages"))
+
+            val (remoteMsgs, ok) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeHistoryRemote(threadId, 0L, 60))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
+                }
+                parsed to obj.optBoolean("ok", false)
+            }
             if (_state.value.selectedThreadId == threadId) {
                 _state.update { cur ->
                     cur.copy(
-                        messages = if (remoteMsgs.isNotEmpty() || remoteRes.optBoolean("ok", false)) {
-                            remoteMsgs
-                        } else {
-                            cur.messages
-                        },
+                        messages = if (remoteMsgs.isNotEmpty() || ok) remoteMsgs else cur.messages,
                         messagesLoading = false,
+                        scrollToBottomNonce = cur.scrollToBottomNonce + 1,
                     )
                 }
+                loadPinnedMessages(threadId)
+                scheduleLocalThreadsReload()
             }
         }
     }
 
     fun closeThread() {
+        VoicePlayer.stop()
         _state.update {
             it.copy(
                 selectedThreadId = null,
-                actionMessage = null,
                 replyTo = null,
-                lightboxUrl = null,
+                actionMessage = null,
+                typingThreadId = null,
+                playingVoiceKey = null,
+                pinnedMessages = emptyList(),
+                groupInfoDialog = null,
+                createPollOpen = false,
             )
         }
     }
 
     fun loadOlderMessages() {
         val tid = _state.value.selectedThreadId ?: return
-        val oldestTs = _state.value.messages.firstOrNull()?.ts ?: return
-        if (oldestTs <= 0L) return
-
-        _state.update { it.copy(messagesLoading = true) }
+        val firstTs = _state.value.messages.firstOrNull()?.ts ?: return
+        if (firstTs <= 0L || _state.value.loadingOlder) return
+        _state.update { it.copy(loadingOlder = true) }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeHistoryRemote(tid, oldestTs, 50))
+            val older = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeHistoryRemote(tid, firstTs, 50))
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
+                }
             }
-            val older = JsonParsers.parseMessages(res.optJSONArray("messages"))
             if (_state.value.selectedThreadId == tid) {
                 _state.update { cur ->
-                    val merged = (older + cur.messages)
-                        .distinctBy { it.stableKey }
-                        .sortedBy { it.ts }
-                    cur.copy(messages = merged, messagesLoading = false)
+                    if (older.isEmpty()) return@update cur.copy(loadingOlder = false)
+                    val existingKeys = cur.messages.mapTo(HashSet()) { it.stableKey }
+                    val merged = older.filter { it.stableKey !in existingKeys } + cur.messages
+                    cur.copy(messages = merged, loadingOlder = false)
                 }
             }
         }
     }
 
-    fun setComposerText(text: String) {
-        _state.update { it.copy(composerText = text) }
+    fun sendText(rawText: String) {
+        val tid = _state.value.selectedThreadId ?: return
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return
+        val reply = _state.value.replyTo
+        val tempCliId = "tmp_${System.currentTimeMillis()}"
+        val quotePreview = reply?.let {
+            io.zalux.android.model.QuotePreview(
+                author = it.sender.ifBlank { if (it.fromMe) "Bạn" else "Zalo" },
+                msg = it.text.ifBlank { "[Đính kèm]" },
+            )
+        }
+        val quoteJson = if (reply != null) {
+            JSONObject().apply {
+                put("msg_id", reply.msgId)
+                put("cli_id", reply.cliId)
+                put("sender_uid", reply.senderUid)
+                put("sender", reply.sender)
+                put("text", reply.text)
+                put("ts", reply.ts)
+            }.toString()
+        } else {
+            ""
+        }
+
+        // Optimistic immediate append
+        val optimistic = MessageItem(
+            msgId = "",
+            cliId = tempCliId,
+            fromMe = true,
+            sender = _state.value.me.name.ifBlank { "Bạn" },
+            senderUid = _state.value.me.uid,
+            text = clean,
+            ts = System.currentTimeMillis(),
+            msgType = "chat.text",
+            kind = "text",
+            quote = quotePreview,
+            sending = true,
+        )
+        _state.update { cur ->
+            cur.copy(
+                messages = cur.messages + optimistic,
+                replyTo = null,
+                scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+            )
+        }
+
+        viewModelScope.launch {
+            val (msgs, ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSendText(tid, clean, quoteJson))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
+                }
+                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            }
+            if (!ok) {
+                _state.update { cur ->
+                    cur.copy(messages = cur.messages.filterNot { it.cliId == tempCliId })
+                }
+                showToast("Gửi thất bại: $err")
+            } else {
+                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                    _state.update { cur ->
+                        cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
+                    }
+                }
+                scheduleLocalThreadsReload()
+            }
+        }
+    }
+
+    fun sendMediaUri(uri: Uri) {
+        val tid = _state.value.selectedThreadId ?: return
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) { copyUriToCache(uri) }
+            if (path == null) {
+                showToast("Không đọc được tệp đã chọn")
+                return@launch
+            }
+            showToast("Đang gửi tệp...")
+            val (msgs, ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSendFile(tid, path))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
+                }
+                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            }
+            runCatching { File(path).delete() }
+            if (!ok) {
+                showToast("Gửi tệp thất bại: $err")
+            } else {
+                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                    _state.update { cur ->
+                        cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
+                    }
+                }
+                scheduleLocalThreadsReload()
+                showToast("Đã gửi tệp")
+            }
+        }
+    }
+
+    private fun copyUriToCache(uri: Uri): String? {
+        val ctx = getApplication<Application>()
+        val cr = ctx.contentResolver
+        var displayName = "upload_${System.currentTimeMillis()}"
+        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = c.getString(idx)
+                    if (!name.isNullOrBlank()) displayName = name.replace('/', '_')
+                }
+            }
+        }
+        val outFile = File(ctx.cacheDir, displayName)
+        return runCatching {
+            cr.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            outFile.absolutePath
+        }.getOrNull()
     }
 
     fun setReplyTo(msg: MessageItem?) {
         _state.update { it.copy(replyTo = msg, actionMessage = null) }
     }
 
-    fun setActionMessage(msg: MessageItem?) {
+    fun openMessageActions(msg: MessageItem?) {
         _state.update { it.copy(actionMessage = msg) }
     }
 
+    fun openForwardDialog(msg: MessageItem?) {
+        _state.update { it.copy(forwardMessage = msg, actionMessage = null) }
+    }
+
     fun openLightbox(url: String?) {
-        _state.update { it.copy(lightboxUrl = url) }
+        _state.update { it.copy(lightboxUrl = url?.takeIf { u -> u.isNotBlank() }) }
     }
 
-    fun sendText(overrideText: String? = null) {
-        val tid = _state.value.selectedThreadId ?: return
-        val raw = overrideText ?: _state.value.composerText
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return
-
-        val reply = _state.value.replyTo
-        val quoteJson = if (reply != null) {
-            JSONObject()
-                .put("ownerId", reply.senderUid)
-                .put("cliMsgId", reply.cliId)
-                .put("globalMsgId", reply.msgId)
-                .put("msg", reply.text)
-                .put("ts", reply.ts)
-                .put("fromD", reply.sender)
-                .toString()
-        } else {
-            ""
-        }
-
-        if (overrideText == null) {
-            _state.update { it.copy(composerText = "", replyTo = null) }
-        } else {
-            _state.update { it.copy(replyTo = null) }
-        }
-
+    fun saveLightboxPhoto(url: String) {
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeSendText(tid, trimmed, quoteJson))
-            }
-            if (res.optBoolean("ok", false)) {
-                val updated = JsonParsers.parseMessages(res.optJSONArray("messages"))
-                if (_state.value.selectedThreadId == tid && updated.isNotEmpty()) {
-                    _state.update { it.copy(messages = updated) }
-                }
-                loadLocalThreads()
-            } else {
-                showToast("Gửi lỗi: ${res.optString("error", "Không gửi được")}")
-            }
+            val res = PhotoCache.saveToGallery(getApplication(), url)
+            showToast(res.getOrElse { "Lỗi lưu ảnh: ${it.message}" })
         }
     }
 
-    fun sendAttachmentUri(context: Context, uri: Uri) {
-        val tid = _state.value.selectedThreadId ?: return
+    fun toggleVoicePlayback(msg: MessageItem) {
+        val key = msg.stableKey
+        if (_state.value.playingVoiceKey == key) {
+            VoicePlayer.stop()
+            _state.update { it.copy(playingVoiceKey = null) }
+            return
+        }
+        if (msg.voiceUrl.isBlank()) {
+            showToast("Tin nhắn thoại không có URL hợp lệ")
+            return
+        }
+        _state.update { it.copy(playingVoiceKey = key) }
         viewModelScope.launch {
-            showToast("Đang gửi tệp...")
-            val tempFile = withContext(Dispatchers.IO) { copyUriToTempFile(context, uri) }
-            if (tempFile == null) {
-                showToast("Không đọc được tệp đã chọn")
-                return@launch
+            val started = VoicePlayer.play(getApplication(), key, msg.voiceUrl) {
+                _state.update { cur ->
+                    if (cur.playingVoiceKey == key) cur.copy(playingVoiceKey = null) else cur
+                }
             }
-            try {
-                val res = withContext(Dispatchers.IO) {
-                    parseObj(ZaloBridge.nativeSendFile(tid, tempFile.absolutePath))
-                }
-                if (res.optBoolean("ok", false)) {
-                    val updated = JsonParsers.parseMessages(res.optJSONArray("messages"))
-                    if (_state.value.selectedThreadId == tid && updated.isNotEmpty()) {
-                        _state.update { it.copy(messages = updated) }
-                    }
-                    loadLocalThreads()
-                    showToast("Đã gửi tệp")
-                } else {
-                    showToast("Gửi tệp lỗi: ${res.optString("error", "Thất bại")}")
-                }
-            } finally {
-                tempFile.delete()
+            if (!started) {
+                _state.update { it.copy(playingVoiceKey = null) }
+                showToast("Không phát được tin nhắn thoại")
             }
         }
     }
 
-    private fun copyUriToTempFile(context: Context, uri: Uri): File? {
-        return runCatching {
-            var name = "upload_${System.currentTimeMillis()}"
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && cursor.moveToFirst()) {
-                    val candidate = cursor.getString(idx)
-                    if (!candidate.isNullOrBlank()) name = candidate.replace('/', '_')
-                }
-            }
-            val dir = File(context.cacheDir, "zalux_uploads").apply { mkdirs() }
-            val out = File(dir, name)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                out.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-            out
-        }.getOrNull()
-    }
-
-    fun reactToMessage(msg: MessageItem, emoji: String) {
+    fun sendReaction(msg: MessageItem, emoji: String) {
         val tid = _state.value.selectedThreadId ?: return
         _state.update { it.copy(actionMessage = null) }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeSendReaction(tid, msg.msgId, msg.cliId, emoji))
-            }
-            if (res.optBoolean("ok", false)) {
-                val updated = JsonParsers.parseMessages(res.optJSONArray("messages"))
-                if (_state.value.selectedThreadId == tid && updated.isNotEmpty()) {
-                    _state.update { it.copy(messages = updated) }
+            val (msgs, ok) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSendReaction(tid, msg.msgId, msg.cliId, emoji))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
-            } else {
-                showToast("Thả cảm xúc lỗi: ${res.optString("error", "")}")
+                parsed to obj.optBoolean("ok", false)
+            }
+            if (ok && _state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                _state.update { it.copy(messages = msgs) }
             }
         }
     }
@@ -476,36 +625,114 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         val tid = _state.value.selectedThreadId ?: return
         _state.update { it.copy(actionMessage = null) }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeRecallMessage(tid, msg.msgId, msg.cliId))
-            }
-            if (res.optBoolean("ok", false)) {
-                val updated = JsonParsers.parseMessages(res.optJSONArray("messages"))
-                if (_state.value.selectedThreadId == tid && updated.isNotEmpty()) {
-                    _state.update { it.copy(messages = updated) }
+            val (msgs, ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeRecallMessage(tid, msg.msgId, msg.cliId))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
-                loadLocalThreads()
+                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            }
+            if (!ok) {
+                showToast("Thu hồi thất bại: $err")
             } else {
-                showToast("Thu hồi lỗi: ${res.optString("error", "")}")
+                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                    _state.update { it.copy(messages = msgs) }
+                }
+                scheduleLocalThreadsReload()
             }
         }
     }
 
-    fun deleteMessageForMe(msg: MessageItem) {
+    fun deleteMessage(msg: MessageItem) {
         val tid = _state.value.selectedThreadId ?: return
         _state.update { it.copy(actionMessage = null) }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeDeleteMessage(tid, msg.msgId, msg.cliId, msg.senderUid))
-            }
-            if (res.optBoolean("ok", false)) {
-                val updated = JsonParsers.parseMessages(res.optJSONArray("messages"))
-                if (_state.value.selectedThreadId == tid && updated.isNotEmpty()) {
-                    _state.update { it.copy(messages = updated) }
+            val (msgs, ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeDeleteMessage(tid, msg.msgId, msg.cliId, msg.senderUid))
+                val parsed = withContext(Dispatchers.Default) {
+                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
                 }
-                loadLocalThreads()
+                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            }
+            if (!ok) {
+                showToast("Xoá thất bại: $err")
             } else {
-                showToast("Xoá lỗi: ${res.optString("error", "")}")
+                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                    _state.update { it.copy(messages = msgs) }
+                }
+                scheduleLocalThreadsReload()
+            }
+        }
+    }
+
+    fun forwardMessageTo(msg: MessageItem, targetIds: List<String>) {
+        val tid = _state.value.selectedThreadId ?: return
+        if (targetIds.isEmpty()) return
+        _state.update { it.copy(forwardMessage = null) }
+        viewModelScope.launch {
+            val arrJson = JSONArray(targetIds).toString()
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeForwardMessage(tid, msg.msgId, msg.cliId, arrJson))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã chuyển tiếp tới ${targetIds.size} hội thoại")
+                scheduleLocalThreadsReload()
+            } else {
+                showToast("Chuyển tiếp thất bại: ${obj.optString("error", "")}")
+            }
+        }
+    }
+
+    fun pinMessage(msg: MessageItem) {
+        val tid = _state.value.selectedThreadId ?: return
+        _state.update { it.copy(actionMessage = null) }
+        viewModelScope.launch {
+            val title = msg.text.ifBlank { msg.fileName.ifBlank { msg.linkTitle.ifBlank { "[Tin nhắn]" } } }
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(
+                    ZaloBridge.nativePinMessage(
+                        tid,
+                        msg.msgId,
+                        msg.cliId,
+                        msg.senderUid.ifBlank { _state.value.me.uid },
+                        msg.sender.ifBlank { _state.value.me.name },
+                        title,
+                        msg.msgType,
+                    )
+                )
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã ghim tin nhắn")
+                loadPinnedMessages(tid)
+            } else {
+                showToast("Không ghim được: ${obj.optString("error", "")}")
+            }
+        }
+    }
+
+    fun unpinMessage(topicId: String, topicType: Long) {
+        val tid = _state.value.selectedThreadId ?: return
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeUnpinMessage(tid, topicId, topicType))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã bỏ ghim")
+                loadPinnedMessages(tid)
+            }
+        }
+    }
+
+    private fun loadPinnedMessages(tid: String) {
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGetPinned(tid))
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parsePinned(obj.optJSONArray("items"))
+                }
+            }
+            if (_state.value.selectedThreadId == tid) {
+                _state.update { it.copy(pinnedMessages = items) }
             }
         }
     }
@@ -513,85 +740,323 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun votePoll(pollId: Long, optionId: Long) {
         val tid = _state.value.selectedThreadId ?: return
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeVotePoll(pollId, optionId))
+            val ok = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeVotePoll(pollId, optionId)).optBoolean("ok", false)
             }
-            if (res.optBoolean("ok", false)) {
+            if (ok) {
                 showToast("Đã bình chọn")
+                reloadActiveHistoryFromLocal(tid)
+            }
+        }
+    }
+
+    fun setCreatePollOpen(open: Boolean) {
+        _state.update { it.copy(createPollOpen = open) }
+    }
+
+    fun createPoll(question: String, options: List<String>, allowMulti: Boolean, isAnonymous: Boolean) {
+        val tid = _state.value.selectedThreadId ?: return
+        val q = question.trim()
+        val opts = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (q.isEmpty() || opts.size < 2) {
+            showToast("Cần câu hỏi và ít nhất 2 lựa chọn")
+            return
+        }
+        _state.update { it.copy(createPollOpen = false) }
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(
+                    ZaloBridge.nativeCreatePoll(
+                        tid,
+                        q,
+                        JSONArray(opts).toString(),
+                        allowMulti,
+                        true,
+                        isAnonymous,
+                    )
+                )
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã tạo bình chọn")
                 openThread(tid)
             } else {
-                showToast("Bình chọn lỗi: ${res.optString("error", "")}")
+                showToast("Tạo bình chọn thất bại: ${obj.optString("error", "")}")
             }
         }
     }
 
     fun togglePinThread(thread: ThreadItem) {
+        val next = !thread.pinned
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeSetPinConversation(thread.id, !thread.pinned))
+            val ok = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeSetPinConversation(thread.id, next)).optBoolean("ok", false)
             }
-            if (res.optBoolean("ok", false)) {
+            if (ok) {
+                showToast(if (next) "Đã ghim hội thoại" else "Đã bỏ ghim hội thoại")
+                loadLocalThreads()
                 refreshThreads(silent = true)
             } else {
-                showToast("Không đổi được ghim: ${res.optString("error", "")}")
+                showToast("Không cập nhật được trạng thái ghim")
             }
         }
+    }
+
+    fun toggleMuteThread(thread: ThreadItem) {
+        val next = !thread.muted
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeSetMuteConversation(thread.id, next)).optBoolean("ok", false)
+            }
+            if (ok) {
+                showToast(if (next) "Đã tắt thông báo" else "Đã bật thông báo")
+                loadLocalThreads()
+                refreshThreads(silent = true)
+            }
+        }
+    }
+
+    fun toggleHiddenThread(thread: ThreadItem) {
+        val next = !thread.hidden
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeSetHiddenConversation(thread.id, next)).optBoolean("ok", false)
+            }
+            if (ok) {
+                showToast(if (next) "Đã ẩn trò chuyện" else "Đã bỏ ẩn trò chuyện")
+                loadLocalThreads()
+                refreshThreads(silent = true)
+            }
+        }
+    }
+
+    fun openSearch(open: Boolean) {
+        _state.update {
+            it.copy(
+                searchOpen = open,
+                searchQuery = if (open) it.searchQuery else "",
+                searchResults = if (open) it.searchResults else emptyList(),
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String, threadIdOnly: String = "") {
+        _state.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        if (query.trim().length < 2) {
+            _state.update { it.copy(searchResults = emptyList(), searchLoading = false) }
+            return
+        }
+        _state.update { it.copy(searchLoading = true) }
+        searchJob = viewModelScope.launch {
+            delay(220L)
+            val results = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSearchMessages(threadIdOnly, query.trim(), 40))
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parseSearchResults(obj.optJSONArray("results"))
+                }
+            }
+            _state.update { it.copy(searchResults = results, searchLoading = false) }
+        }
+    }
+
+    fun openGroupInfo(groupId: String) {
+        viewModelScope.launch {
+            showToast("Đang tải thông tin nhóm...")
+            val info = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGroupInfo(groupId))
+                JsonParsers.parseGroupInfo(obj.optJSONObject("group"))
+            }
+            if (info != null) {
+                _state.update { it.copy(groupInfoDialog = info) }
+            } else {
+                showToast("Không tải được thông tin nhóm")
+            }
+        }
+    }
+
+    fun dismissGroupInfo() {
+        _state.update { it.copy(groupInfoDialog = null) }
+    }
+
+    fun openUserProfile(uid: String) {
+        if (uid.isBlank()) return
+        viewModelScope.launch {
+            val prof = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeUserProfile(uid))
+                JsonParsers.parseUserProfile(obj.optJSONObject("profile"))
+            }
+            if (prof != null) {
+                _state.update { it.copy(userProfileDialog = prof) }
+            } else {
+                showToast("Không tải được hồ sơ người dùng")
+            }
+        }
+    }
+
+    fun dismissUserProfile() {
+        _state.update { it.copy(userProfileDialog = null) }
     }
 
     fun loadFriends(force: Boolean) {
         _state.update { it.copy(friendsLoading = true) }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeFriendsList(force))
+            val list = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeFriendsList(force))
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parseFriends(obj.optJSONArray("friends"))
+                }
             }
-            val list = JsonParsers.parseFriends(res.optJSONArray("friends"))
-            _state.update {
-                it.copy(
-                    friends = if (list.isNotEmpty() || res.optBoolean("ok", false)) list else it.friends,
+            _state.update { cur ->
+                cur.copy(
+                    friends = if (list.isNotEmpty()) list else cur.friends,
                     friendsLoading = false,
                 )
             }
-            if (!res.optBoolean("ok", false)) {
-                showToast("Danh bạ: ${res.optString("error", "Không tải được")}")
+        }
+    }
+
+    fun loadFriendRequests() {
+        viewModelScope.launch {
+            val reqs = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeFriendRequestsIncoming())
+                withContext(Dispatchers.Default) {
+                    JsonParsers.parseFriendRequests(obj.optJSONArray("requests"))
+                }
+            }
+            _state.update { it.copy(friendRequests = reqs) }
+        }
+    }
+
+    fun lookupPhone(phone: String) {
+        _state.update { it.copy(phoneLookupResult = null, phoneLookupError = null) }
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeFindUserByPhone(phone))
+            }
+            if (obj.optBoolean("ok", false)) {
+                val prof = JsonParsers.parseUserProfile(obj.optJSONObject("profile"))
+                _state.update { it.copy(phoneLookupResult = prof, phoneLookupError = null) }
+            } else {
+                _state.update {
+                    it.copy(phoneLookupError = obj.optString("error", "Không tìm thấy tài khoản"))
+                }
+            }
+        }
+    }
+
+    fun clearPhoneLookup() {
+        _state.update { it.copy(phoneLookupResult = null, phoneLookupError = null) }
+    }
+
+    fun sendFriendRequest(uid: String, msg: String = "Xin chào, mình muốn kết bạn với bạn!") {
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeSendFriendRequest(uid, msg))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã gửi lời mời kết bạn")
+                clearPhoneLookup()
+            } else {
+                showToast("Lỗi gửi lời mời: ${obj.optString("error", "")}")
+            }
+        }
+    }
+
+    fun acceptFriendRequest(fid: String) {
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeAcceptFriendRequest(fid))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã đồng ý kết bạn")
+                loadFriendRequests()
+                loadFriends(force = true)
+            } else {
+                showToast("Lỗi đồng ý: ${obj.optString("error", "")}")
+            }
+        }
+    }
+
+    fun rejectFriendRequest(fid: String) {
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeRejectFriendRequest(fid))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast("Đã từ chối")
+                loadFriendRequests()
+            }
+        }
+    }
+
+    fun loadDisplaySeen() {
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeGetDisplaySeen())
+            }
+            if (obj.optBoolean("ok", false)) {
+                val show = obj.optBoolean("display_seen", true)
+                _state.update { cur ->
+                    cur.copy(settings = cur.settings.copy(displaySeen = show))
+                }
+            }
+        }
+    }
+
+    fun setDisplaySeen(show: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(displaySeen = show)) }
+        viewModelScope.launch {
+            val obj = withContext(Dispatchers.IO) {
+                parseObj(ZaloBridge.nativeSetDisplaySeen(show))
+            }
+            if (obj.optBoolean("ok", false)) {
+                showToast(if (show) "Đã bật hiện trạng thái Đã xem" else "Đã tắt hiện trạng thái Đã xem")
+            } else {
+                showToast("Lỗi cập nhật: ${obj.optString("error", "")}")
             }
         }
     }
 
     fun startSync(full: Boolean) {
         seenFirstSyncChunk = false
-        _state.update {
-            it.copy(sync = SyncState(running = true, status = "Đang bắt đầu đồng bộ...", messages = 0, percent = 5))
-        }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeSyncStart(full)) }
-            if (!res.optBoolean("ok", false)) {
-                _state.update { it.copy(sync = SyncState()) }
-                showToast("Đồng bộ lỗi: ${res.optString("error", "")}")
+            if (res.optBoolean("ok", false)) {
+                _state.update {
+                    it.copy(
+                        sync = it.sync.copy(
+                            running = true,
+                            status = if (full) "Đang đồng bộ toàn bộ tin nhắn..." else "Đang đồng bộ tin nhắn mới...",
+                        )
+                    )
+                }
+            } else {
+                showToast(res.optString("error", "Không khởi động được đồng bộ"))
             }
         }
     }
 
     fun cancelSync() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { ZaloBridge.nativeSyncCancel() }
-            _state.update { it.copy(sync = SyncState()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ZaloBridge.nativeSyncCancel()
         }
+        _state.update { it.copy(sync = SyncState()) }
     }
 
-    fun logout(wipe: Boolean) {
+    fun logout(wipe: Boolean = true) {
         periodicJob?.cancel()
+        VoicePlayer.stop()
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) { parseObj(ZaloBridge.nativeLogout(wipe)) }
-            if (!res.optBoolean("ok", false)) {
-                showToast("Đăng xuất lỗi: ${res.optString("error", "")}")
+            withContext(Dispatchers.IO) { ZaloBridge.nativeLogout(wipe) }
+            PhotoCache.clear()
+            _state.update {
+                ZaluxUiState(
+                    screen = AppScreen.Login,
+                    settings = it.settings,
+                )
             }
+            startQr()
         }
-    }
-
-    fun clearMemoryCache() {
-        PhotoCache.clear()
-        viewModelScope.launch(Dispatchers.IO) { ZaloBridge.nativeShrinkMemory() }
-        showToast("Đã giải phóng bộ nhớ đệm")
     }
 
     fun callInvite(peerUid: String, peerName: String, isGroup: Boolean) {
@@ -655,7 +1120,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(toast = msg) }
         toastJob?.cancel()
         toastJob = viewModelScope.launch {
-            delay(3_500L)
+            delay(3_200L)
             _state.update { cur -> if (cur.toast == msg) cur.copy(toast = null) else cur }
         }
     }
@@ -698,72 +1163,43 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                             error = "Mã QR đã hết hạn. Bấm Lấy mã mới.",
                             loading = false,
                         )
-                        "error" -> {
-                            val err = p.optString("message", "Lỗi đăng nhập QR")
-                            prev.copy(statusText = err, error = err, loading = false)
-                        }
+                        "error" -> prev.copy(
+                            statusText = p.optString("message", "Lỗi QR"),
+                            error = p.optString("message", "Lỗi QR"),
+                            loading = false,
+                        )
                         else -> prev
                     }
                     cur.copy(qr = nextQr)
                 }
             }
 
-            "qr-done", "logged-in" -> {
+            "login-complete" -> {
                 val uid = p.optString("uid", "")
-                val autoSync = p.optBoolean("auto_sync", false)
-                enterMainScreen(uid, autoSync)
-                showToast("Đăng nhập thành công")
-            }
-
-            "session-expired", "logged-out", "data-wiped" -> {
-                periodicJob?.cancel()
-                PhotoCache.clear()
-                _state.update { cur ->
-                    cur.copy(
-                        screen = AppScreen.Login,
-                        threads = emptyList(),
-                        messages = emptyList(),
-                        friends = emptyList(),
-                        selectedThreadId = null,
-                        call = null,
-                        sync = SyncState(),
-                        me = MeProfile(),
-                    )
-                }
-                startQr()
+                enterMainScreen(uid, autoSync = true)
             }
 
             "sync-progress" -> {
-                val running = p.optBoolean("running", false)
+                val running = p.optBoolean("running", true)
                 val status = p.optString("status", "")
-                val messages = p.optLong("messages", 0L)
-                val percent = p.optInt("percent", 0)
-                val done = p.optBoolean("done", false)
-                val chunkDone = if (p.has("chunk_done")) p.optLong("chunk_done", -1L) else -1L
+                val count = p.optLong("messages", 0L)
+                val pct = p.optInt("percent", 0)
                 _state.update {
-                    it.copy(sync = SyncState(running = running, status = status, messages = messages, percent = percent))
+                    it.copy(
+                        sync = SyncState(
+                            running = running,
+                            status = status,
+                            messages = count,
+                            percent = pct,
+                        )
+                    )
                 }
-
                 val now = System.currentTimeMillis()
-                val firstChunk = chunkDone == 0L && !seenFirstSyncChunk
-                val periodic = running && messages > 0 && (now - lastSyncThreadReloadMs) > 15_000L
-                val finished = done && !running
-                if (firstChunk || periodic || finished) {
-                    if (firstChunk) seenFirstSyncChunk = true
+                if (!seenFirstSyncChunk || !running || now - lastSyncThreadReloadMs >= 1500L) {
+                    seenFirstSyncChunk = true
                     lastSyncThreadReloadMs = now
-                    loadLocalThreads()
-                    refreshThreads(silent = true)
-                    val activeTid = _state.value.selectedThreadId
-                    if (activeTid != null && (finished || _state.value.messages.isEmpty())) {
-                        reloadActiveHistoryFromLocal(activeTid)
-                    }
+                    scheduleLocalThreadsReload()
                 }
-            }
-
-            "sync-postprocess-done", "friends-changed" -> {
-                loadLocalThreads()
-                refreshThreads(silent = true)
-                _state.value.selectedThreadId?.let { reloadActiveHistoryFromLocal(it) }
             }
 
             "chat-event" -> {
@@ -795,17 +1231,39 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                                     (incoming.msgId.isNotEmpty() && it.msgId == incoming.msgId) ||
                                         (incoming.cliId.isNotEmpty() && it.cliId == incoming.cliId)
                                 }
-                                if (exists) cur else cur.copy(messages = cur.messages + incoming, typingThreadId = null)
+                                if (exists) {
+                                    cur.copy(
+                                        messages = cur.messages.map {
+                                            if (it.cliId.isNotEmpty() && it.cliId == incoming.cliId) incoming else it
+                                        },
+                                        typingThreadId = null,
+                                    )
+                                } else {
+                                    // Also replace optimistic temp bubble with same text from me
+                                    val filtered = if (incoming.fromMe) {
+                                        val idx = cur.messages.indexOfLast {
+                                            it.sending && it.fromMe && it.text == incoming.text
+                                        }
+                                        if (idx >= 0) cur.messages.toMutableList().apply { removeAt(idx) } else cur.messages
+                                    } else {
+                                        cur.messages
+                                    }
+                                    cur.copy(
+                                        messages = filtered + incoming,
+                                        typingThreadId = null,
+                                        scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+                                    )
+                                }
                             }
                             withContext(Dispatchers.IO) { ZaloBridge.nativeMarkRead(tid) }
                         }
-                        loadLocalThreads()
+                        scheduleLocalThreadsReload()
                     }
                     "reaction", "recall", "delete", "retime", "clear_unread" -> {
                         if (tid.isNotEmpty() && _state.value.selectedThreadId == tid) {
                             reloadActiveHistoryFromLocal(tid)
                         }
-                        loadLocalThreads()
+                        scheduleLocalThreadsReload()
                     }
                 }
             }
@@ -816,10 +1274,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun reloadActiveHistoryFromLocal(tid: String) {
-        val localRes = withContext(Dispatchers.IO) {
-            parseObj(ZaloBridge.nativeHistoryLocal(tid, 0L, 50))
+        val items = withContext(Dispatchers.IO) {
+            val localRes = parseObj(ZaloBridge.nativeHistoryLocal(tid, 0L, 60))
+            withContext(Dispatchers.Default) {
+                JsonParsers.parseMessages(localRes.optJSONArray("messages"))
+            }
         }
-        val items = JsonParsers.parseMessages(localRes.optJSONArray("messages"))
         if (_state.value.selectedThreadId == tid && items.isNotEmpty()) {
             _state.update { it.copy(messages = items) }
         }

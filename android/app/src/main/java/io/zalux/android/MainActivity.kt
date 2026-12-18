@@ -7,7 +7,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.zalux.android.ui.glass.AmbientGlassContainer
 import io.zalux.android.ui.screens.ZaluxRootScreen
 import io.zalux.android.ui.theme.ZaluxTheme
 import io.zalux.android.ui.theme.rememberDisplayProfile
@@ -29,14 +28,11 @@ class MainActivity : ComponentActivity() {
                 themePref = state.settings.themePref,
                 isWatch = dp.isWatch,
             ) {
-                AmbientGlassContainer(glassEnabled = state.settings.liquidGlassEnabled) { backdrop ->
-                    ZaluxRootScreen(
-                        state = state,
-                        vm = vm,
-                        dp = dp,
-                        backdrop = backdrop,
-                    )
-                }
+                ZaluxRootScreen(
+                    state = state,
+                    vm = vm,
+                    dp = dp,
+                )
             }
         }
     }

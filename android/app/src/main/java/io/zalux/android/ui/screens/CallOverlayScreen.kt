@@ -1,6 +1,7 @@
 package io.zalux.android.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
@@ -30,8 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.shapes.RoundedRectangle
 import io.zalux.android.model.CallOverlay
-import io.zalux.android.ui.glass.LiquidGlassPillButton
-import io.zalux.android.ui.glass.LiquidGlassSurface
+import io.zalux.android.ui.glass.FloatingGlassSurface
+import io.zalux.android.ui.glass.LiquidButton
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
 
@@ -49,7 +49,7 @@ fun CallOverlayScreen(
 ) {
     val colors = LocalZaluxColors.current
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
@@ -59,13 +59,12 @@ fun CallOverlayScreen(
                 top = dp.roundTopPad + 16.dp,
                 bottom = dp.roundBottomPad + 20.dp,
             ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.Center,
     ) {
-        LiquidGlassSurface(
+        FloatingGlassSurface(
             backdrop = backdrop,
             glassEnabled = glassEnabled,
-            shape = RoundedRectangle(28f.dp),
+            shape = RoundedRectangle(28.dp),
         ) {
             Column(
                 modifier = Modifier.padding(if (dp.isWatch) 18.dp else 28.dp),
@@ -98,68 +97,68 @@ fun CallOverlayScreen(
                 )
                 Spacer(Modifier.height(if (dp.isWatch) 16.dp else 24.dp))
 
-                if (call.incoming) {
+                if (call.incoming && call.status.lowercase() == "ringing") {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        LiquidGlassPillButton(
-                            onClick = onAccept,
-                            backdrop = backdrop,
-                            glassEnabled = glassEnabled,
-                            tint = colors.onlineGreen,
-                        ) {
-                            Icon(Icons.Rounded.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Nghe", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                        }
-                        LiquidGlassPillButton(
+                        LiquidButton(
                             onClick = onDecline,
                             backdrop = backdrop,
-                            glassEnabled = glassEnabled,
                             tint = colors.danger,
+                            glassEnabled = glassEnabled,
+                            isDarkTheme = colors.isDark,
                         ) {
-                            Icon(Icons.Rounded.CallEnd, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Từ chối", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                            Icon(Icons.Rounded.CallEnd, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (!dp.isWatch) Text("Từ chối", color = Color.White)
+                        }
+                        LiquidButton(
+                            onClick = onAccept,
+                            backdrop = backdrop,
+                            tint = colors.onlineGreen,
+                            glassEnabled = glassEnabled,
+                            isDarkTheme = colors.isDark,
+                        ) {
+                            Icon(Icons.Rounded.Call, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (!dp.isWatch) Text("Nghe máy", color = Color.White)
                         }
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LiquidGlassPillButton(
+                        LiquidButton(
                             onClick = onToggleMute,
                             backdrop = backdrop,
+                            tint = if (call.muted) colors.accent else Color.Unspecified,
                             glassEnabled = glassEnabled,
-                            tint = if (call.muted) colors.accent else colors.accentSoft,
+                            isDarkTheme = colors.isDark,
                         ) {
                             Icon(
-                                imageVector = if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                                contentDescription = null,
+                                if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                null,
                                 tint = if (call.muted) Color.White else colors.textPrimary,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                        LiquidGlassPillButton(
+                        LiquidButton(
                             onClick = onToggleSpeaker,
                             backdrop = backdrop,
+                            tint = if (!call.speakerOff) colors.accent else Color.Unspecified,
                             glassEnabled = glassEnabled,
-                            tint = if (call.speakerOff) colors.accent else colors.accentSoft,
+                            isDarkTheme = colors.isDark,
                         ) {
                             Icon(
-                                imageVector = if (call.speakerOff) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                contentDescription = null,
-                                tint = if (call.speakerOff) Color.White else colors.textPrimary,
+                                if (call.speakerOff) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                null,
+                                tint = if (!call.speakerOff) Color.White else colors.textPrimary,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    LiquidGlassPillButton(
-                        onClick = onHangup,
-                        backdrop = backdrop,
-                        glassEnabled = glassEnabled,
-                        tint = colors.danger,
-                    ) {
-                        Icon(Icons.Rounded.CallEnd, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Kết thúc", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        LiquidButton(
+                            onClick = onHangup,
+                            backdrop = backdrop,
+                            tint = colors.danger,
+                            glassEnabled = glassEnabled,
+                            isDarkTheme = colors.isDark,
+                        ) {
+                            Icon(Icons.Rounded.CallEnd, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

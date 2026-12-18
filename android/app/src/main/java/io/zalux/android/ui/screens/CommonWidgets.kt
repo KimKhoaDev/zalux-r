@@ -4,58 +4,53 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
-import com.kyant.shapes.Capsule
+import androidx.compose.ui.unit.sp
 import io.zalux.android.bridge.PhotoCache
-import io.zalux.android.ui.glass.LiquidGlassSurface
 import io.zalux.android.ui.theme.LocalZaluxColors
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val AvatarPalette = listOf(
-    Color(0xFF1A8CFF),
-    Color(0xFF00B894),
-    Color(0xFF6C5CE7),
-    Color(0xFFE17055),
-    Color(0xFF0984E3),
-    Color(0xFFD63031),
+private val avatarPalettes = listOf(
+    listOf(Color(0xFF2196F3), Color(0xFF00BCD4)),
+    listOf(Color(0xFF7C4DFF), Color(0xFF536DFE)),
+    listOf(Color(0xFFE91E63), Color(0xFFFF7043)),
+    listOf(Color(0xFF009688), Color(0xFF4CAF50)),
+    listOf(Color(0xFFFF9800), Color(0xFFFF5722)),
+    listOf(Color(0xFF3F51B5), Color(0xFF2196F3)),
 )
+
+private val sdfTime = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+private val sdfDate = ThreadLocal.withInitial { SimpleDateFormat("dd/MM", Locale.getDefault()) }
+private val sdfDayHeader = ThreadLocal.withInitial { SimpleDateFormat("dd 'tháng' MM, yyyy", Locale("vi", "VN")) }
 
 @Composable
 fun ZaluxAvatar(
@@ -64,58 +59,66 @@ fun ZaluxAvatar(
     size: Dp,
     online: Boolean = false,
     isCloud: Boolean = false,
-    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = LocalZaluxColors.current
-    var bitmap by remember(avatarUrl) { mutableStateOf(PhotoCache.peek(avatarUrl)) }
-    LaunchedEffect(avatarUrl) {
-        if (avatarUrl.isNotBlank() && bitmap == null) {
-            bitmap = PhotoCache.load(avatarUrl, maxDimPx = 160)
+    val bmp by produceState(initialValue = PhotoCache.peek(avatarUrl), avatarUrl) {
+        if (avatarUrl.isNotBlank() && value == null) {
+            value = PhotoCache.load(avatarUrl, 160)
         }
     }
-
-    val bgColor = remember(name, isCloud) {
-        if (isCloud) Color(0xFF0084FF)
-        else AvatarPalette[abs(name.hashCode()) % AvatarPalette.size]
+    val palette = if (isCloud) {
+        listOf(Color(0xFF0068FF), Color(0xFF36B3FF))
+    } else {
+        avatarPalettes[abs(name.hashCode()) % avatarPalettes.size]
     }
-    val initial = remember(name, isCloud) {
-        if (isCloud) "☁"
-        else name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Z"
+    val initials = if (isCloud) {
+        "☁"
+    } else {
+        name.trim()
+            .split(' ')
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .map { it.first().uppercaseChar() }
+            .joinToString("")
+            .ifEmpty { "Z" }
     }
 
-    Box(modifier = modifier.size(size)) {
-        val img = bitmap
-        if (img != null) {
-            Image(
-                bitmap = img,
-                contentDescription = name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(bgColor.copy(alpha = 0.88f))
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(Brush.linearGradient(palette)),
+            contentAlignment = Alignment.Center,
+        ) {
+            val loaded = bmp
+            if (loaded != null) {
+                Image(
+                    bitmap = loaded,
+                    contentDescription = name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
                 Text(
-                    text = initial,
+                    text = initials,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = (size.value * 0.36f).sp,
                 )
             }
         }
         if (online) {
+            val dotSize = (size * 0.28f).coerceIn(9.dp, 14.dp)
             Box(
                 modifier = Modifier
-                    .size(11.dp)
                     .align(Alignment.BottomEnd)
+                    .size(dotSize)
                     .clip(CircleShape)
                     .background(colors.onlineGreen)
                     .border(2.dp, colors.bgTop, CircleShape),
@@ -125,126 +128,84 @@ fun ZaluxAvatar(
 }
 
 @Composable
-fun GlassSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalZaluxColors.current
-    LiquidGlassSurface(
-        backdrop = backdrop,
-        glassEnabled = glassEnabled,
-        shape = Capsule(),
-        blurRadius = 10.dp,
-        refractionHeight = 6.dp,
-        refractionAmount = 14.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                    cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (value.isNotEmpty()) {
-                IconButton(
-                    onClick = { onValueChange("") },
-                    modifier = Modifier.size(22.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Xoá",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AsyncZaloPhoto(
+fun PhotoImage(
     url: String,
-    maxDecodePx: Int,
+    contentDescription: String?,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
+    maxDimPx: Int = 640,
+    contentScale: ContentScale = ContentScale.Crop,
 ) {
     val colors = LocalZaluxColors.current
-    var bitmap: ImageBitmap? by remember(url) { mutableStateOf(PhotoCache.peek(url)) }
-    LaunchedEffect(url) {
-        if (url.isNotBlank() && bitmap == null) {
-            bitmap = PhotoCache.load(url, maxDimPx = maxDecodePx)
+    val bmp: ImageBitmap? by produceState(initialValue = PhotoCache.peek(url), url, maxDimPx) {
+        if (url.isNotBlank() && value == null) {
+            value = PhotoCache.load(url, maxDimPx)
         }
     }
-
-    val img = bitmap
-    if (img != null) {
-        Image(
-            bitmap = img,
-            contentDescription = "Ảnh",
-            contentScale = ContentScale.Crop,
-            modifier = modifier.then(
-                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
-            ),
-        )
-    } else {
-        Box(
-            modifier = modifier
-                .background(colors.glassElevated)
-                .padding(horizontal = 12.dp, vertical = 18.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "Đang tải ảnh...",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary,
+    Box(
+        modifier = modifier.background(colors.glassSurface),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bmp
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                strokeWidth = 2.dp,
+                color = colors.accent,
             )
         }
     }
 }
 
-fun formatShortTime(tsRaw: Long): String {
-    if (tsRaw <= 0L) return ""
-    val ms = if (tsRaw < 10_000_000_000L) tsRaw * 1000L else tsRaw
-    val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
-    return sdf.format(Date(ms))
+fun formatShortTime(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val sameDay =
+        now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
+            now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
+    return if (sameDay) {
+        sdfTime.get()?.format(Date(tsMs)).orEmpty()
+    } else {
+        sdfDate.get()?.format(Date(tsMs)).orEmpty()
+    }
 }
 
-fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0L) return ""
-    return when {
-        bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-        else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+fun formatClockOnly(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    return sdfTime.get()?.format(Date(tsMs)).orEmpty()
+}
+
+fun formatDayDivider(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    val now = Calendar.getInstance()
+    val cal = Calendar.getInstance().apply { timeInMillis = tsMs }
+    if (now.get(Calendar.YEAR) == cal.get(Calendar.YEAR)) {
+        val diff = now.get(Calendar.DAY_OF_YEAR) - cal.get(Calendar.DAY_OF_YEAR)
+        if (diff == 0) return "Hôm nay"
+        if (diff == 1) return "Hôm qua"
     }
+    return sdfDayHeader.get()?.format(Date(tsMs)).orEmpty()
+}
+
+fun formatBytes(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.1f MB", mb)
+}
+
+fun formatDurationSec(raw: Long): String {
+    if (raw <= 0L) return ""
+    val secs = if (raw > 10_000L) raw / 1000L else raw
+    val m = secs / 60L
+    val s = secs % 60L
+    return String.format(Locale.US, "%d:%02d", m, s)
 }

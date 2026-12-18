@@ -1,9 +1,11 @@
 //! JNI entrypoints exposing `zalo-app` (`BridgeCore`) to Kotlin (`io.zalux.android.bridge.ZaloBridge`).
+//! Lock-free read access via `OnceLock<Arc<BridgeCore>>` eliminates global serialization across concurrent photo,
+//! history, thread, and message-send calls.
 
 pub mod bridge;
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, JNI_TRUE};
@@ -12,26 +14,20 @@ use serde_json::{json, Value};
 
 use crate::bridge::{format_message_value, BridgeCore};
 
-struct RuntimeHolder {
-    bridge: BridgeCore,
+struct CallbackKeepAlive {
     _jvm: JavaVM,
     _callback: GlobalRef,
 }
 
-static HOLDER: OnceLock<Mutex<Option<RuntimeHolder>>> = OnceLock::new();
-
-fn holder_lock() -> &'static Mutex<Option<RuntimeHolder>> {
-    HOLDER.get_or_init(|| Mutex::new(None))
-}
+static BRIDGE: OnceLock<Arc<BridgeCore>> = OnceLock::new();
+static CALLBACK_KEEPALIVE: OnceLock<CallbackKeepAlive> = OnceLock::new();
+static INIT_LOCK: Mutex<()> = Mutex::new(());
 
 fn with_bridge<R>(f: impl FnOnce(&BridgeCore) -> R) -> Result<R, String> {
-    let guard = holder_lock()
-        .lock()
-        .map_err(|_| "bridge lock poisoned".to_string())?;
-    let holder = guard
-        .as_ref()
+    let bridge = BRIDGE
+        .get()
         .ok_or_else(|| "ZaloBridge chưa được khởi tạo".to_string())?;
-    Ok(f(&holder.bridge))
+    Ok(f(bridge))
 }
 
 fn jstring_to_rust(env: &mut JNIEnv, s: JString) -> String {
@@ -75,6 +71,20 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeInit<'a>(
             .with_tag("Zalux"),
     );
 
+    if BRIDGE.get().is_some() {
+        return json_to_jstring(&mut env, json!({ "ok": true, "already_init": true }));
+    }
+
+    let _init_guard = match INIT_LOCK.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            return json_to_jstring(&mut env, json!({ "ok": false, "error": "init lock poisoned" }));
+        }
+    };
+    if BRIDGE.get().is_some() {
+        return json_to_jstring(&mut env, json!({ "ok": true, "already_init": true }));
+    }
+
     let dir_str = jstring_to_rust(&mut env, data_dir);
     let Ok(jvm) = env.get_java_vm() else {
         return json_to_jstring(&mut env, json!({ "ok": false, "error": "get_java_vm failed" }));
@@ -82,17 +92,6 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeInit<'a>(
     let Ok(cb_ref) = env.new_global_ref(callback) else {
         return json_to_jstring(&mut env, json!({ "ok": false, "error": "new_global_ref failed" }));
     };
-
-    let mut slot = match holder_lock().lock() {
-        Ok(g) => g,
-        Err(_) => {
-            return json_to_jstring(&mut env, json!({ "ok": false, "error": "lock poisoned" }));
-        }
-    };
-    if slot.is_some() {
-        return json_to_jstring(&mut env, json!({ "ok": true, "already_init": true }));
-    }
-
     let jvm_ev = match env.get_java_vm() {
         Ok(v) => v,
         Err(e) => {
@@ -130,15 +129,15 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeInit<'a>(
             &[JValue::Object(&j_ev), JValue::Object(&j_pay)],
         );
     }) {
-        Ok(b) => b,
+        Ok(b) => Arc::new(b),
         Err(e) => return json_to_jstring(&mut env, json!({ "ok": false, "error": e })),
     };
 
-    *slot = Some(RuntimeHolder {
-        bridge,
+    let _ = CALLBACK_KEEPALIVE.set(CallbackKeepAlive {
         _jvm: jvm,
         _callback: cb_ref,
     });
+    let _ = BRIDGE.set(bridge);
     json_to_jstring(&mut env, json!({ "ok": true }))
 }
 
@@ -318,6 +317,32 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeVotePoll<'a
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCreatePoll<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    question: JString<'a>,
+    options_json: JString<'a>,
+    allow_multi: jboolean,
+    allow_add: jboolean,
+    is_anonymous: jboolean,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    let q = jstring_to_rust(&mut env, question);
+    let opts = jstring_to_rust(&mut env, options_json);
+    run_json(&mut env, |b| {
+        b.create_poll(
+            &gid,
+            &q,
+            &opts,
+            allow_multi == JNI_TRUE,
+            allow_add == JNI_TRUE,
+            is_anonymous == JNI_TRUE,
+        )
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetPinConversation<'a>(
     mut env: JNIEnv<'a>,
     _cls: JClass<'a>,
@@ -326,6 +351,191 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetPinConve
 ) -> JString<'a> {
     let tid = jstring_to_rust(&mut env, thread_id);
     run_json(&mut env, |b| b.set_pin_conversation(&tid, pinned == JNI_TRUE))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetMuteConversation<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    muted: jboolean,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    run_json(&mut env, |b| b.set_mute_conversation(&tid, muted == JNI_TRUE))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetHiddenConversation<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    hidden: jboolean,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    run_json(&mut env, |b| b.set_hidden_conversation(&tid, hidden == JNI_TRUE))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSearchMessages<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    query: JString<'a>,
+    limit: jint,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let q = jstring_to_rust(&mut env, query);
+    run_json(&mut env, |b| b.search_messages(&tid, &q, limit.max(1) as usize))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeForwardMessage<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    msg_id: JString<'a>,
+    cli_id: JString<'a>,
+    targets_json: JString<'a>,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let mid = jstring_to_rust(&mut env, msg_id);
+    let cid = jstring_to_rust(&mut env, cli_id);
+    let targets = jstring_to_rust(&mut env, targets_json);
+    run_json(&mut env, |b| b.forward_message(&tid, &mid, &cid, &targets))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePinMessage<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    msg_id: JString<'a>,
+    cli_id: JString<'a>,
+    sender_uid: JString<'a>,
+    sender_name: JString<'a>,
+    title: JString<'a>,
+    msg_type: JString<'a>,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let mid = jstring_to_rust(&mut env, msg_id);
+    let cid = jstring_to_rust(&mut env, cli_id);
+    let suid = jstring_to_rust(&mut env, sender_uid);
+    let sname = jstring_to_rust(&mut env, sender_name);
+    let ttl = jstring_to_rust(&mut env, title);
+    let mt = jstring_to_rust(&mut env, msg_type);
+    run_json(&mut env, |b| {
+        b.pin_message(&tid, &mid, &cid, &suid, &sname, &ttl, &mt)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeUnpinMessage<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    topic_id: JString<'a>,
+    topic_type: jlong,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let top_id = jstring_to_rust(&mut env, topic_id);
+    run_json(&mut env, |b| b.unpin_message(&tid, &top_id, topic_type))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGetPinned<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    run_json(&mut env, |b| b.get_pinned(&tid))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGroupInfo<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    run_json(&mut env, |b| b.group_info(&gid))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeUserProfile<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    uid: JString<'a>,
+) -> JString<'a> {
+    let u = jstring_to_rust(&mut env, uid);
+    run_json(&mut env, |b| b.user_profile(&u))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeFriendRequestsIncoming<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.friend_requests_incoming())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeFindUserByPhone<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    phone: JString<'a>,
+) -> JString<'a> {
+    let p = jstring_to_rust(&mut env, phone);
+    run_json(&mut env, |b| b.find_user_by_phone(&p))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSendFriendRequest<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    to_uid: JString<'a>,
+    msg: JString<'a>,
+) -> JString<'a> {
+    let u = jstring_to_rust(&mut env, to_uid);
+    let m = jstring_to_rust(&mut env, msg);
+    run_json(&mut env, |b| b.send_friend_request(&u, &m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeAcceptFriendRequest<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    fid: JString<'a>,
+) -> JString<'a> {
+    let f = jstring_to_rust(&mut env, fid);
+    run_json(&mut env, |b| b.accept_friend_request(&f))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeRejectFriendRequest<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    fid: JString<'a>,
+) -> JString<'a> {
+    let f = jstring_to_rust(&mut env, fid);
+    run_json(&mut env, |b| b.reject_friend_request(&f))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGetDisplaySeen<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.get_display_seen())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetDisplaySeen<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    show: jboolean,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.set_display_seen(show == JNI_TRUE))
 }
 
 #[no_mangle]

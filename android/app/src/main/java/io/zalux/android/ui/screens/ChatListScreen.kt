@@ -1,7 +1,9 @@
 package io.zalux.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,238 +37,406 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import io.zalux.android.model.SearchMessageResult
 import io.zalux.android.model.SyncState
+import io.zalux.android.model.ThreadFilterTab
 import io.zalux.android.model.ThreadItem
-import io.zalux.android.ui.glass.LiquidGlassPillButton
-import io.zalux.android.ui.glass.LiquidGlassSurface
+import io.zalux.android.ui.glass.FastCard
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
 
 @Composable
 fun ChatListScreen(
     threads: List<ThreadItem>,
-    selectedThreadId: String?,
-    filter: String,
-    loading: Boolean,
-    error: String?,
-    sync: SyncState,
+    filterQuery: String,
+    filterTab: ThreadFilterTab,
     showHidden: Boolean,
+    loading: Boolean,
+    sync: SyncState,
+    selectedThreadId: String?,
+    searchResults: List<SearchMessageResult>,
+    searchLoading: Boolean,
     dp: DisplayProfile,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    topContentPadding: androidx.compose.ui.unit.Dp,
+    bottomContentPadding: androidx.compose.ui.unit.Dp,
     onFilterChange: (String) -> Unit,
-    onRefresh: () -> Unit,
+    onFilterTabChange: (ThreadFilterTab) -> Unit,
     onSelectThread: (String) -> Unit,
+    onTogglePin: (ThreadItem) -> Unit,
+    onToggleMute: (ThreadItem) -> Unit,
+    onToggleHidden: (ThreadItem) -> Unit,
+    onRefresh: () -> Unit,
     onStartSync: () -> Unit,
-    onCancelSync: () -> Unit,
+    onSearchMessages: (String) -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val visibleThreads = remember(threads, filter, showHidden) {
-        val q = filter.trim().lowercase()
+    var searchExpanded by remember { mutableStateOf(false) }
+    var menuThread by remember { mutableStateOf<ThreadItem?>(null) }
+
+    val filtered = remember(threads, filterQuery, filterTab, showHidden) {
+        val q = filterQuery.trim().lowercase()
         threads.filter { t ->
             (showHidden || !t.hidden) &&
+                when (filterTab) {
+                    ThreadFilterTab.All -> true
+                    ThreadFilterTab.Unread -> t.unread > 0
+                    ThreadFilterTab.Groups -> t.group
+                } &&
                 (q.isEmpty() || t.name.lowercase().contains(q) || t.last.lowercase().contains(q))
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = dp.horizontalPad),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GlassSearchField(
-                value = filter,
-                onValueChange = onFilterChange,
-                placeholder = if (dp.isWatch) "Tìm..." else "Tìm hội thoại, tin nhắn...",
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            LiquidGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = Capsule(),
-                blurRadius = 10.dp,
-                refractionHeight = 6.dp,
-                refractionAmount = 14.dp,
-            ) {
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.size(40.dp),
-                ) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.accent,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Làm mới",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-            }
-        }
+    val threadNames = remember(threads) { threads.associate { it.id to it.name } }
 
-        if (sync.running) {
-            Spacer(Modifier.height(8.dp))
-            LiquidGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = RoundedRectangle(16f.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = dp.horizontalPad,
+            end = dp.horizontalPad,
+            top = topContentPadding,
+            bottom = bottomContentPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 6.dp else 8.dp),
+    ) {
+        if (!dp.isWatch || searchExpanded) {
+            item(key = "filter_header", contentType = "header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "${sync.status.ifBlank { "Đang đồng bộ..." }} (${sync.messages} tin)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = onCancelSync,
-                            modifier = Modifier.size(24.dp),
+                        FastCard(
+                            shape = Capsule,
+                            modifier = Modifier.weight(1f).height(40.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Huỷ đồng bộ",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (filterQuery.isEmpty()) {
+                                        Text(
+                                            "Tìm trò chuyện & tin nhắn...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = filterQuery,
+                                        onValueChange = {
+                                            onFilterChange(it)
+                                            onSearchMessages(it)
+                                        },
+                                        singleLine = true,
+                                        cursorBrush = SolidColor(colors.accent),
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                if (filterQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            onFilterChange("")
+                                            onSearchMessages("")
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                        if (!dp.isWatch) {
+                            FastCard(
+                                shape = CircleShape,
+                                onClick = onRefresh,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Refresh, "Làm mới", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { (sync.percent.coerceIn(0, 100)) / 100f },
-                        color = colors.accent,
-                        trackColor = colors.accentSoft,
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        }
-
-        if (!error.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
-            LiquidGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = RoundedRectangle(14f.dp),
-                surfaceColor = colors.danger.copy(alpha = 0.22f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onRefresh),
-            ) {
-                Text(
-                    text = "Lỗi tải hội thoại: $error (chạm để thử lại)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.danger,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        if (visibleThreads.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = bottomPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                LiquidGlassSurface(
-                    backdrop = backdrop,
-                    glassEnabled = glassEnabled,
-                    shape = RoundedRectangle(22f.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(if (dp.isWatch) 14.dp else 22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = if (loading) "Đang tải hội thoại..." else "Chưa có hội thoại nào",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
+                        val tabs = listOf(
+                            ThreadFilterTab.All to "Tất cả",
+                            ThreadFilterTab.Unread to "Chưa đọc",
+                            ThreadFilterTab.Groups to "Nhóm",
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "Nếu bạn vừa đăng nhập, hãy đồng bộ lịch sử từ điện thoại hoặc làm mới danh sách.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            LiquidGlassPillButton(
-                                onClick = onRefresh,
-                                backdrop = backdrop,
-                                glassEnabled = glassEnabled,
+                        tabs.forEach { (tab, label) ->
+                            val active = filterTab == tab
+                            FastCard(
+                                shape = Capsule,
+                                surfaceColor = if (active) colors.accent else colors.glassSurface,
+                                borderColor = if (active) colors.accent else colors.glassBorder,
+                                onClick = { onFilterTabChange(tab) },
                             ) {
-                                Text("Làm mới", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                            }
-                            if (!sync.running) {
-                                LiquidGlassPillButton(
-                                    onClick = onStartSync,
-                                    backdrop = backdrop,
-                                    glassEnabled = glassEnabled,
-                                    tint = colors.accentSoft,
-                                ) {
-                                    Text("Đồng bộ", color = colors.textPrimary, style = MaterialTheme.typography.labelMedium)
-                                }
+                                Text(
+                                    text = label,
+                                    color = if (active) Color.White else colors.textSecondary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
                             }
                         }
                     }
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding + 12.dp),
-                verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 6.dp else 8.dp),
+            item(key = "watch_tools", contentType = "watch_tools") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FastCard(
+                        shape = Capsule,
+                        onClick = { searchExpanded = true },
+                        modifier = Modifier.weight(1f).height(34.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Tìm", style = MaterialTheme.typography.labelMedium, color = colors.textPrimary)
+                        }
+                    }
+                    FastCard(
+                        shape = Capsule,
+                        onClick = onRefresh,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Refresh, null, tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (sync.running) {
+            item(key = "sync_bar", contentType = "sync_bar") {
+                FastCard(shape = RoundedRectangle(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Sync, null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = sync.status.ifBlank { "Đang đồng bộ (${sync.messages} tin)..." },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { (sync.percent.coerceIn(0, 100) / 100f) },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(Capsule),
+                            color = colors.accent,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (loading && filtered.isEmpty()) {
+            item(key = "loading", contentType = "loading") {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = colors.accent)
+                }
+            }
+        } else if (filtered.isEmpty() && filterQuery.isBlank()) {
+            item(key = "empty", contentType = "empty") {
+                FastCard(shape = RoundedRectangle(20.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            "Chưa có cuộc trò chuyện",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        FastCard(
+                            shape = Capsule,
+                            surfaceColor = colors.accent,
+                            borderColor = colors.accent,
+                            onClick = onStartSync,
+                        ) {
+                            Text(
+                                "Đồng bộ tin nhắn",
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        items(
+            items = filtered,
+            key = { "thread_${it.id}" },
+            contentType = { "thread_row" },
+        ) { thread ->
+            ThreadRowItem(
+                thread = thread,
+                selected = thread.id == selectedThreadId,
+                dp = dp,
+                onClick = { onSelectThread(thread.id) },
+                onLongClick = { menuThread = thread },
+            )
+        }
+
+        if (filterQuery.trim().length >= 2) {
+            item(key = "search_header", contentType = "search_header") {
+                Text(
+                    text = if (searchLoading) "Đang tìm tin nhắn..." else "Tin nhắn khớp (${searchResults.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.accent,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                )
+            }
+            items(
+                items = searchResults,
+                key = { "sr_${it.threadId}_${it.msgId}_${it.ts}" },
+                contentType = { "search_row" },
+            ) { res ->
+                FastCard(
+                    shape = RoundedRectangle(16.dp),
+                    onClick = { onSelectThread(res.threadId) },
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                text = threadNames[res.threadId] ?: res.sender.ifBlank { res.threadId },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = formatShortTime(res.ts),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = res.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    menuThread?.let { t ->
+        Dialog(onDismissRequest = { menuThread = null }) {
+            FastCard(
+                shape = RoundedRectangle(24.dp),
+                surfaceColor = colors.glassElevated,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                items(visibleThreads, key = { it.id }) { thread ->
-                    ThreadRowCard(
-                        thread = thread,
-                        selected = thread.id == selectedThreadId,
-                        dp = dp,
-                        backdrop = backdrop,
-                        glassEnabled = glassEnabled,
-                        onClick = { onSelectThread(thread.id) },
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        t.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    FastCard(
+                        shape = RoundedRectangle(14.dp),
+                        onClick = {
+                            onTogglePin(t)
+                            menuThread = null
+                        },
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.PushPin, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (t.pinned) "Bỏ ghim hội thoại" else "Ghim hội thoại", color = colors.textPrimary)
+                        }
+                    }
+                    FastCard(
+                        shape = RoundedRectangle(14.dp),
+                        onClick = {
+                            onToggleMute(t)
+                            menuThread = null
+                        },
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.NotificationsOff, null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (t.muted) "Bật lại thông báo" else "Tắt thông báo", color = colors.textPrimary)
+                        }
+                    }
+                    FastCard(
+                        shape = RoundedRectangle(14.dp),
+                        onClick = {
+                            onToggleHidden(t)
+                            menuThread = null
+                        },
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (t.hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                null,
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (t.hidden) "Bỏ ẩn trò chuyện" else "Ẩn trò chuyện", color = colors.textPrimary)
+                        }
+                    }
                 }
             }
         }
@@ -269,40 +444,32 @@ fun ChatListScreen(
 }
 
 @Composable
-private fun ThreadRowCard(
+private fun ThreadRowItem(
     thread: ThreadItem,
     selected: Boolean,
     dp: DisplayProfile,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val surfaceColor = if (selected) {
-        colors.accent.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
-    } else {
-        colors.glassSurface
-    }
+    val fill = if (selected) colors.accentSoft.copy(alpha = 0.72f) else colors.glassSurface
+    val border = if (selected) colors.accent else colors.glassBorder
 
-    LiquidGlassSurface(
-        backdrop = backdrop,
-        glassEnabled = glassEnabled,
-        shape = RoundedRectangle(if (dp.isWatch) 18f.dp else 20f.dp),
-        surfaceColor = surfaceColor,
-        blurRadius = 10.dp,
-        refractionHeight = 7.dp,
-        refractionAmount = 14.dp,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clip(RoundedRectangle(if (dp.isWatch) 18.dp else 20.dp))
+            .background(fill)
+            .border(0.6.dp, border, RoundedRectangle(if (dp.isWatch) 18.dp else 20.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    horizontal = if (dp.isWatch) 10.dp else 12.dp,
-                    vertical = if (dp.isWatch) 8.dp else 10.dp,
-                ),
+                .padding(horizontal = if (dp.isWatch) 10.dp else 12.dp, vertical = if (dp.isWatch) 9.dp else 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ZaluxAvatar(
@@ -311,7 +478,7 @@ private fun ThreadRowCard(
                 size = dp.avatarSize,
                 isCloud = thread.cloud,
             )
-            Spacer(Modifier.width(if (dp.isWatch) 8.dp else 12.dp))
+            Spacer(Modifier.width(if (dp.isWatch) 9.dp else 12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -319,39 +486,37 @@ private fun ThreadRowCard(
                 ) {
                     if (thread.pinned) {
                         Icon(
-                            imageVector = Icons.Rounded.PushPin,
+                            Icons.Rounded.PushPin,
                             contentDescription = null,
                             tint = colors.accent,
                             modifier = Modifier.size(13.dp),
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                     }
-                    Text(
-                        text = thread.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                     if (thread.muted) {
-                        Spacer(Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.Rounded.NotificationsOff,
+                            Icons.Rounded.NotificationsOff,
                             contentDescription = null,
                             tint = colors.textSecondary,
                             modifier = Modifier.size(13.dp),
                         )
+                        Spacer(Modifier.width(3.dp))
                     }
-                    val ts = formatShortTime(thread.lastTs)
-                    if (ts.isNotEmpty()) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = ts,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                        )
-                    }
+                    Text(
+                        text = thread.name,
+                        style = if (dp.isWatch) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                        fontWeight = if (thread.unread > 0) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = formatShortTime(thread.lastTs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (thread.unread > 0) colors.accent else colors.textSecondary,
+                    )
                 }
                 Spacer(Modifier.height(2.dp))
                 Row(
@@ -359,8 +524,8 @@ private fun ThreadRowCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = thread.last.ifBlank { if (thread.group) "Nhóm chat" else "Chạm để nhắn tin" },
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = thread.last.ifBlank { "Chưa có tin nhắn" },
+                        style = MaterialTheme.typography.bodySmall,
                         color = if (thread.unread > 0) colors.textPrimary else colors.textSecondary,
                         fontWeight = if (thread.unread > 0) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1,
@@ -368,21 +533,30 @@ private fun ThreadRowCard(
                         modifier = Modifier.weight(1f),
                     )
                     if (thread.unread > 0) {
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(colors.unreadBadge)
+                                .background(if (thread.muted) colors.textSecondary else colors.unreadBadge)
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = if (thread.unread > 99) "99+" else thread.unread.toString(),
-                                style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                    } else if (!dp.isWatch) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "Tuỳ chọn",
+                            tint = colors.textSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable(onClick = onLongClick),
+                        )
                     }
                 }
             }

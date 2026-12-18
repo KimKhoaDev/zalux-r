@@ -2,511 +2,1036 @@ package io.zalux.android.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Poll
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.kyant.backdrop.Backdrop
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
+import io.zalux.android.model.GroupInfoData
 import io.zalux.android.model.MessageItem
+import io.zalux.android.model.PinnedMessageItem
+import io.zalux.android.model.PollData
+import io.zalux.android.model.RichCardData
 import io.zalux.android.model.ThreadItem
-import io.zalux.android.ui.glass.LiquidGlassPillButton
-import io.zalux.android.ui.glass.LiquidGlassSurface
+import io.zalux.android.model.UserProfileData
+import io.zalux.android.ui.glass.FastCard
+import io.zalux.android.ui.glass.FloatingGlassSurface
+import io.zalux.android.ui.glass.LiquidButton
+import io.zalux.android.ui.glass.LiquidGlassStage
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
+import io.zalux.android.viewmodel.ZaluxUiState
+import io.zalux.android.viewmodel.ZaluxViewModel
+import java.util.Calendar
+import kotlin.math.abs
+
+private val reactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "😡")
 
 @Composable
 fun ChatScreen(
-    thread: ThreadItem?,
-    threadId: String,
-    messages: List<MessageItem>,
-    loading: Boolean,
-    composerText: String,
-    replyTo: MessageItem?,
-    actionMessage: MessageItem?,
-    lightboxUrl: String?,
-    typing: Boolean,
-    showBack: Boolean,
+    thread: ThreadItem,
+    state: ZaluxUiState,
+    vm: ZaluxViewModel,
     dp: DisplayProfile,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
+    showBackButton: Boolean,
     onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onLoadOlder: () -> Unit,
-    onCall: () -> Unit,
-    onComposerChange: (String) -> Unit,
-    onSend: (String?) -> Unit,
-    onPickAttachment: (android.content.Context, android.net.Uri) -> Unit,
-    onSelectActionMsg: (MessageItem?) -> Unit,
-    onSetReplyTo: (MessageItem?) -> Unit,
-    onReact: (MessageItem, String) -> Unit,
-    onRecall: (MessageItem) -> Unit,
-    onDeleteForMe: (MessageItem) -> Unit,
-    onVotePoll: (Long, Long) -> Unit,
-    onOpenLightbox: (String?) -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val context = LocalContext.current
+    val glassEnabled = state.settings.liquidGlassEnabled
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+
+    // Local composer text prevents ViewModel StateFlow churn on every keystroke!
+    var composerText by remember(thread.id) { mutableStateOf("") }
+    var pinnedExpanded by remember(thread.id) { mutableStateOf(false) }
+
     val listState = rememberLazyListState()
-
-    val fileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            onPickAttachment(context, uri)
+    LaunchedEffect(state.scrollToBottomNonce) {
+        if (state.messages.isNotEmpty()) {
+            listState.scrollToItem(state.messages.lastIndex)
         }
     }
 
-    LaunchedEffect(threadId, messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.scrollToItem(messages.lastIndex)
-        }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.sendMediaUri(uri)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(
-                    top = dp.roundTopPad,
-                    bottom = dp.roundBottomPad,
-                ),
-        ) {
-            // Top Liquid Glass Header
-            LiquidGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = Capsule(),
-                surfaceColor = colors.glassElevated,
-                blurRadius = 14.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 20.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dp.horizontalPad, vertical = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showBack) {
-                        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Quay lại",
-                                tint = colors.textPrimary,
-                            )
-                        }
-                    }
-                    ZaluxAvatar(
-                        name = thread?.name ?: threadId,
-                        avatarUrl = thread?.avatar ?: "",
-                        size = if (dp.isWatch) 30.dp else 36.dp,
-                        isCloud = thread?.cloud == true,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = thread?.name?.ifBlank { threadId } ?: threadId,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (typing) {
-                            Text(
-                                text = "Đang nhập...",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.accent,
-                            )
-                        } else if (thread?.group == true) {
-                            Text(
-                                text = "Nhóm chat",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                    }
-                    if (thread?.cloud != true) {
-                        IconButton(onClick = onCall, modifier = Modifier.size(36.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Call,
-                                contentDescription = "Gọi thoại",
-                                tint = colors.accent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
-                        if (loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accent,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Làm mới",
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                }
-            }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val bottomInset = maxOf(navBottom, imeBottom)
 
-            // Messages List
+    val topHeaderHeight = if (dp.isWatch) 48.dp else 56.dp
+    val headerTopPad = statusTop + dp.roundTopPad + 8.dp
+    val composerBottomPad = bottomInset + dp.roundBottomPad + 8.dp
+    val listTopPad = headerTopPad + topHeaderHeight + (if (state.pinnedMessages.isNotEmpty()) 44.dp else 10.dp)
+    val listBottomPad = composerBottomPad + (if (state.replyTo != null) 114.dp else 66.dp)
+
+    LiquidGlassStage(
+        glassEnabled = glassEnabled,
+        scrollableContent = {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    horizontal = dp.horizontalPad,
-                    vertical = 8.dp,
+                    start = dp.horizontalPad,
+                    end = dp.horizontalPad,
+                    top = listTopPad,
+                    bottom = listBottomPad,
                 ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (messages.isNotEmpty()) {
-                    item(key = "load_older") {
+                if (state.messages.size >= 40) {
+                    item(key = "load_older", contentType = "load_older") {
                         Box(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            TextButton(onClick = onLoadOlder) {
+                            FastCard(
+                                shape = Capsule,
+                                onClick = { if (!state.loadingOlder) vm.loadOlderMessages() },
+                            ) {
                                 Text(
-                                    text = "Tải tin cũ hơn",
-                                    color = colors.accent,
+                                    text = if (state.loadingOlder) "Đang tải tin cũ..." else "Tải tin nhắn cũ hơn",
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                 )
-                            }
-                        }
-                    }
-                } else if (!loading) {
-                    item(key = "empty_chat") {
-                        Box(
-                            modifier = Modifier
-                                .fillParentMaxHeight(0.75f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "Chưa có tin nhắn nào",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textSecondary,
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                TextButton(onClick = onRefresh) {
-                                    Text("Đồng bộ lịch sử", color = colors.accent)
-                                }
                             }
                         }
                     }
                 }
 
-                items(messages, key = { it.stableKey }) { msg ->
-                    MessageBubbleRow(
+                if (state.messagesLoading && state.messages.isEmpty()) {
+                    item(key = "loading_msgs", contentType = "loading") {
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = colors.accent)
+                        }
+                    }
+                }
+
+                itemsIndexed(
+                    items = state.messages,
+                    key = { _, msg -> msg.stableKey },
+                    contentType = { _, msg -> msg.kind },
+                ) { idx, msg ->
+                    val prev = state.messages.getOrNull(idx - 1)
+                    val next = state.messages.getOrNull(idx + 1)
+                    val showDayDivider = prev == null || !isSameDay(prev.ts, msg.ts)
+                    val groupedPrev =
+                        !showDayDivider && prev != null && canGroupMessages(prev, msg)
+                    val groupedNext =
+                        next != null && isSameDay(msg.ts, next.ts) && canGroupMessages(msg, next)
+
+                    if (showDayDivider && msg.ts > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FastCard(shape = Capsule) {
+                                Text(
+                                    text = formatDayDivider(msg.ts),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    MessageItemView(
                         msg = msg,
-                        isGroup = thread?.group == true,
+                        isGroup = thread.group,
+                        showSenderHeader = !msg.fromMe && !msg.isSystem && !msg.recalled && !groupedPrev,
+                        groupedWithNext = groupedNext,
+                        isVoicePlaying = state.playingVoiceKey == msg.stableKey,
                         dp = dp,
-                        backdrop = backdrop,
-                        glassEnabled = glassEnabled,
-                        onLongOrTap = { onSelectActionMsg(msg) },
-                        onVotePoll = onVotePoll,
-                        onPhotoClick = { url -> onOpenLightbox(url) },
+                        onLongClick = { vm.openMessageActions(msg) },
+                        onOpenPhoto = { url -> vm.openLightbox(url) },
+                        onVotePoll = { pollId, optId -> vm.votePoll(pollId, optId) },
+                        onToggleVoice = { vm.toggleVoicePlayback(msg) },
+                        onOpenUrl = { url ->
+                            runCatching { uriHandler.openUri(url) }
+                        },
+                        onOpenProfile = { uid -> vm.openUserProfile(uid) },
                     )
                 }
             }
-
-            // Selected message action bar
-            if (actionMessage != null) {
-                LiquidGlassSurface(
+        },
+        floatingOverlay = { backdrop ->
+            // 1. Floating Header Bar
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = headerTopPad,
+                        start = dp.horizontalPad,
+                        end = dp.horizontalPad,
+                    )
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FloatingGlassSurface(
                     backdrop = backdrop,
                     glassEnabled = glassEnabled,
-                    shape = RoundedRectangle(18f.dp),
-                    surfaceColor = colors.glassElevated,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = dp.horizontalPad, vertical = 4.dp),
+                    shape = Capsule,
+                    blurRadius = 12.dp,
+                    refractionHeight = 10.dp,
+                    refractionAmount = 16.dp,
+                    modifier = Modifier.fillMaxWidth().height(topHeaderHeight),
                 ) {
-                    Column(modifier = Modifier.padding(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showBackButton) {
+                            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Quay lại", tint = colors.textPrimary)
+                            }
+                        } else {
+                            Spacer(Modifier.width(8.dp))
+                        }
+
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .weight(1f)
+                                .clip(Capsule)
+                                .clickable {
+                                    if (thread.group) vm.openGroupInfo(thread.id)
+                                    else if (!thread.cloud) vm.openUserProfile(thread.id)
+                                }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            listOf("❤️", "👍", "😂", "😮", "😢", "😡").forEach { em ->
+                            ZaluxAvatar(
+                                name = thread.name,
+                                avatarUrl = thread.avatar,
+                                size = if (dp.isWatch) 30.dp else 36.dp,
+                                isCloud = thread.cloud,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = em,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier
-                                        .clip(Capsule())
-                                        .clickable { onReact(actionMessage, em) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    text = thread.name,
+                                    style = if (dp.isWatch) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (state.typingThreadId == thread.id) {
+                                    Text(
+                                        text = "Đang nhập...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            ActionChip("Trả lời") { onSetReplyTo(actionMessage) }
-                            if (actionMessage.text.isNotBlank()) {
-                                ActionChip("Sao chép") {
-                                    clipboard.setText(AnnotatedString(actionMessage.text))
-                                    onSelectActionMsg(null)
+
+                        if (!dp.isWatch) {
+                            IconButton(
+                                onClick = { vm.openSearch(true) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.Search, "Tìm trong chat", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
+                            }
+                            if (thread.group) {
+                                IconButton(
+                                    onClick = { vm.setCreatePollOpen(true) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Poll, "Tạo bình chọn", tint = colors.textPrimary, modifier = Modifier.size(19.dp))
                                 }
                             }
-                            if (actionMessage.fromMe && !actionMessage.recalled) {
-                                ActionChip("Thu hồi", color = colors.danger) {
-                                    onRecall(actionMessage)
+                        }
+                        if (!thread.cloud && !thread.oa) {
+                            IconButton(
+                                onClick = { vm.callInvite(thread.id, thread.name, thread.group) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.Call, "Gọi", tint = colors.accent, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Pinned Message Banner
+                if (state.pinnedMessages.isNotEmpty()) {
+                    val topPin = state.pinnedMessages.first()
+                    FloatingGlassSurface(
+                        backdrop = backdrop,
+                        glassEnabled = glassEnabled,
+                        shape = RoundedRectangle(16.dp),
+                        blurRadius = 10.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { pinnedExpanded = !pinnedExpanded },
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.PushPin, null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "${topPin.senderName.ifBlank { "Ghim" }}: ${topPin.title}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (state.pinnedMessages.size > 1) {
+                                    Text(
+                                        text = "+${state.pinnedMessages.size - 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                    )
                                 }
                             }
-                            ActionChip("Xoá phía tôi", color = colors.danger) {
-                                onDeleteForMe(actionMessage)
+                            if (pinnedExpanded) {
+                                Spacer(Modifier.height(6.dp))
+                                state.pinnedMessages.forEach { pin ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "${pin.senderName}: ${pin.title}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                            maxLines = 2,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (pin.topicId.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { vm.unpinMessage(pin.topicId, pin.topicType) },
+                                                modifier = Modifier.size(26.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Close, "Bỏ ghim", tint = colors.danger, modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            ActionChip("Đóng") { onSelectActionMsg(null) }
                         }
                     }
                 }
             }
 
-            // Reply preview banner
-            if (replyTo != null) {
-                LiquidGlassSurface(
+            // 2. Floating Glass Composer Dock
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = dp.horizontalPad,
+                        end = dp.horizontalPad,
+                        bottom = composerBottomPad,
+                    )
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.replyTo?.let { reply ->
+                    FloatingGlassSurface(
+                        backdrop = backdrop,
+                        glassEnabled = glassEnabled,
+                        shape = RoundedRectangle(16.dp),
+                        blurRadius = 10.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.width(3.dp).height(26.dp).background(colors.accent, Capsule))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Trả lời ${reply.sender.ifBlank { if (reply.fromMe) "Bạn" else "Zalo" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = reply.text.ifBlank { "[Đính kèm]" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = { vm.setReplyTo(null) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                FloatingGlassSurface(
                     backdrop = backdrop,
                     glassEnabled = glassEnabled,
-                    shape = RoundedRectangle(14f.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = dp.horizontalPad, vertical = 4.dp),
+                    shape = Capsule,
+                    blurRadius = 12.dp,
+                    refractionHeight = 10.dp,
+                    refractionAmount = 18.dp,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Trả lời ${replyTo.sender.ifBlank { "tin nhắn" }}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.accent,
-                            )
-                            Text(
-                                text = replyTo.text,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(onClick = { onSetReplyTo(null) }, modifier = Modifier.size(24.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Huỷ trả lời",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Watch quick replies
-            if (dp.isWatch) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = dp.horizontalPad, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("Ok", "Đang bận", "Gọi lại sau", "👍", "❤️").forEach { chip ->
-                        LiquidGlassSurface(
-                            backdrop = backdrop,
-                            glassEnabled = glassEnabled,
-                            shape = Capsule(),
-                            modifier = Modifier.clickable { onSend(chip) },
-                        ) {
-                            Text(
-                                text = chip,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.textPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Floating Liquid Glass Composer
-            LiquidGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = Capsule(),
-                surfaceColor = colors.glassElevated,
-                blurRadius = 14.dp,
-                refractionHeight = 10.dp,
-                refractionAmount = 20.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = dp.horizontalPad, vertical = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!dp.isWatch) {
                         IconButton(
-                            onClick = { fileLauncher.launch("*/*") },
-                            modifier = Modifier.size(38.dp),
+                            onClick = { filePicker.launch("*/*") },
+                            modifier = Modifier.size(if (dp.isWatch) 34.dp else 40.dp),
+                        ) {
+                            Icon(Icons.Rounded.AttachFile, "Đính kèm", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                        ) {
+                            if (composerText.isEmpty()) {
+                                Text(
+                                    text = if (dp.isWatch) "Nhắn tin..." else "Nhập tin nhắn...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            BasicTextField(
+                                value = composerText,
+                                onValueChange = { composerText = it },
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (composerText.isNotBlank()) {
+                                            val txt = composerText
+                                            composerText = ""
+                                            vm.sendText(txt)
+                                        }
+                                    },
+                                ),
+                                cursorBrush = SolidColor(colors.accent),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        val canSend = composerText.isNotBlank()
+                        Box(
+                            modifier = Modifier
+                                .size(if (dp.isWatch) 34.dp else 40.dp)
+                                .clip(CircleShape)
+                                .background(if (canSend) colors.accent else colors.glassElevated)
+                                .clickable(enabled = canSend) {
+                                    val txt = composerText
+                                    composerText = ""
+                                    vm.sendText(txt)
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AttachFile,
-                                contentDescription = "Đính kèm",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(20.dp),
+                                Icons.AutoMirrored.Rounded.Send,
+                                "Gửi",
+                                tint = if (canSend) Color.White else colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 36.dp, max = 110.dp)
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (composerText.isEmpty()) {
-                            Text(
-                                text = "Nhắn tin...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        BasicTextField(
-                            value = composerText,
-                            onValueChange = onComposerChange,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
-                            cursorBrush = SolidColor(colors.accent),
-                            maxLines = 4,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    LiquidGlassPillButton(
-                        onClick = { onSend(null) },
-                        backdrop = backdrop,
-                        glassEnabled = glassEnabled,
-                        enabled = composerText.isNotBlank(),
-                        modifier = Modifier.heightIn(min = 38.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Gửi",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
                     }
                 }
+            }
+
+            // 3. Modals & Dialogs
+            state.actionMessage?.let { msg ->
+                MessageActionSheet(
+                    msg = msg,
+                    backdrop = backdrop,
+                    glassEnabled = glassEnabled,
+                    onDismiss = { vm.openMessageActions(null) },
+                    onReact = { emoji -> vm.sendReaction(msg, emoji) },
+                    onReply = { vm.setReplyTo(msg) },
+                    onPin = { vm.pinMessage(msg) },
+                    onForward = { vm.openForwardDialog(msg) },
+                    onCopy = {
+                        if (msg.text.isNotBlank()) {
+                            clipboard.setText(AnnotatedString(msg.text))
+                            vm.showToast("Đã sao chép")
+                        }
+                        vm.openMessageActions(null)
+                    },
+                    onRecall = { vm.recallMessage(msg) },
+                    onDelete = { vm.deleteMessage(msg) },
+                )
+            }
+
+            state.forwardMessage?.let { msg ->
+                ForwardMessageDialog(
+                    threads = state.threads,
+                    onDismiss = { vm.openForwardDialog(null) },
+                    onConfirm = { targets -> vm.forwardMessageTo(msg, targets) },
+                )
+            }
+
+            if (state.searchOpen) {
+                InChatSearchDialog(
+                    threadId = thread.id,
+                    state = state,
+                    onQueryChange = { vm.updateSearchQuery(it, thread.id) },
+                    onDismiss = { vm.openSearch(false) },
+                )
+            }
+
+            if (state.createPollOpen) {
+                CreatePollDialog(
+                    onDismiss = { vm.setCreatePollOpen(false) },
+                    onCreate = { q, opts, multi, anon -> vm.createPoll(q, opts, multi, anon) },
+                )
+            }
+
+            state.groupInfoDialog?.let { g ->
+                GroupInfoDialog(
+                    group = g,
+                    onDismiss = { vm.dismissGroupInfo() },
+                    onMemberClick = { uid -> vm.openUserProfile(uid) },
+                )
+            }
+
+            state.userProfileDialog?.let { prof ->
+                UserProfileDialog(
+                    prof = prof,
+                    onDismiss = { vm.dismissUserProfile() },
+                    onChat = {
+                        vm.dismissUserProfile()
+                        vm.openThread(prof.uid)
+                    },
+                    onCall = {
+                        vm.dismissUserProfile()
+                        vm.callInvite(prof.uid, prof.name, isGroup = false)
+                    },
+                    onAddFriend = { vm.sendFriendRequest(prof.uid) },
+                )
+            }
+
+            state.lightboxUrl?.let { url ->
+                PhotoLightboxOverlay(
+                    url = url,
+                    backdrop = backdrop,
+                    glassEnabled = glassEnabled,
+                    onSave = { vm.saveLightboxPhoto(url) },
+                    onClose = { vm.openLightbox(null) },
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun MessageItemView(
+    msg: MessageItem,
+    isGroup: Boolean,
+    showSenderHeader: Boolean,
+    groupedWithNext: Boolean,
+    isVoicePlaying: Boolean,
+    dp: DisplayProfile,
+    onLongClick: () -> Unit,
+    onOpenPhoto: (String) -> Unit,
+    onVotePoll: (Long, Long) -> Unit,
+    onToggleVoice: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenProfile: (String) -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+
+    if (msg.isSystem) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FastCard(shape = Capsule) {
+                Text(
+                    text = msg.text.ifBlank { "[Thông báo]" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
             }
         }
+        return
+    }
 
-        // Fullscreen Photo Lightbox
-        if (!lightboxUrl.isNullOrBlank()) {
+    if (msg.recalled) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 3.dp, bottom = if (groupedWithNext) 2.dp else 7.dp),
+            contentAlignment = if (msg.fromMe) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            FastCard(shape = Capsule) {
+                Text(
+                    text = "Tin nhắn đã được thu hồi",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+        return
+    }
+
+    // Borderless sticker rendering
+    if (msg.kind == "sticker" && msg.stickerUrl.isNotBlank()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = if (showSenderHeader) 6.dp else 2.dp, bottom = if (groupedWithNext) 2.dp else 7.dp)
+                .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start,
+        ) {
+            if (isGroup && showSenderHeader && msg.sender.isNotBlank()) {
+                Text(
+                    text = msg.sender,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            PhotoImage(
+                url = msg.stickerUrl,
+                contentDescription = "Sticker",
+                maxDimPx = 220,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(if (dp.isWatch) 86.dp else 124.dp)
+                    .clip(RoundedRectangle(14.dp)),
+            )
+            if (msg.reactions.isNotEmpty()) {
+                ReactionRow(msg)
+            }
+        }
+        return
+    }
+
+    val maxBubbleWidth = if (dp.isWatch) (dp.widthDp * 0.86f).dp else 306.dp
+    val bubbleShape: Shape = if (msg.fromMe) {
+        RoundedCornerShape(
+            topStart = 18.dp,
+            topEnd = if (showSenderHeader) 18.dp else 6.dp,
+            bottomStart = 18.dp,
+            bottomEnd = if (groupedWithNext) 6.dp else 18.dp,
+        )
+    } else {
+        RoundedCornerShape(
+            topStart = if (showSenderHeader) 18.dp else 6.dp,
+            topEnd = 18.dp,
+            bottomStart = if (groupedWithNext) 6.dp else 18.dp,
+            bottomEnd = 18.dp,
+        )
+    }
+    val bubbleBg = if (msg.fromMe) colors.bubbleMe else colors.bubbleThem
+    val textColor = if (msg.fromMe) colors.bubbleMeText else colors.bubbleThemText
+    val subColor = if (msg.fromMe) Color.White.copy(alpha = 0.78f) else colors.textSecondary
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                top = if (showSenderHeader) 6.dp else 1.5.dp,
+                bottom = if (groupedWithNext) 1.5.dp else 6.dp,
+            ),
+        contentAlignment = if (msg.fromMe) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Column(
+            horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start,
+            modifier = Modifier.widthIn(max = maxBubbleWidth),
+        ) {
+            if (isGroup && showSenderHeader && msg.sender.isNotBlank()) {
+                Text(
+                    text = msg.sender,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+                )
+            }
+
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .clickable { onOpenLightbox(null) }
-                    .padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                AsyncZaloPhoto(
-                    url = lightboxUrl,
-                    maxDecodePx = 1440,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp)),
-                )
-                IconButton(
-                    onClick = { onOpenLightbox(null) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding(),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Đóng ảnh",
-                        tint = Color.White,
+                    .clip(bubbleShape)
+                    .background(bubbleBg)
+                    .then(
+                        if (!msg.fromMe) Modifier.border(0.6.dp, colors.glassBorder, bubbleShape)
+                        else Modifier
                     )
+                    .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    // Quote preview
+                    msg.quote?.let { q ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedRectangle(10.dp))
+                                .background(Color.Black.copy(alpha = if (msg.fromMe) 0.16f else 0.08f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            Column {
+                                Text(q.author, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = textColor)
+                                Text(q.msg, style = MaterialTheme.typography.bodySmall, color = subColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    // Kind-specific payload
+                    when (msg.kind) {
+                        "photo", "video" -> if (msg.photoUrl.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 110.dp, max = if (dp.isWatch) 140.dp else 240.dp)
+                                    .clip(RoundedRectangle(12.dp))
+                                    .clickable {
+                                        onOpenPhoto(msg.photoHdUrl.ifBlank { msg.photoUrl })
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PhotoImage(
+                                    url = msg.photoUrl,
+                                    contentDescription = "Media",
+                                    maxDimPx = dp.maxPhotoDecodePx,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (msg.kind == "video") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.56f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        "voice" -> Row(
+                            modifier = Modifier
+                                .clip(Capsule)
+                                .background(Color.Black.copy(alpha = 0.14f))
+                                .clickable(onClick = onToggleVoice)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (isVoicePlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = textColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isVoicePlaying) "Đang phát thoại..." else "Tin nhắn thoại ${formatDurationSec(msg.voiceDurationMs)}".trim(),
+                                color = textColor,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+
+                        "location" -> Row(
+                            modifier = Modifier
+                                .clip(RoundedRectangle(12.dp))
+                                .background(Color.Black.copy(alpha = 0.12f))
+                                .clickable {
+                                    if (msg.locationUrl.isNotBlank()) onOpenUrl(msg.locationUrl)
+                                }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, null, tint = Color(0xFFFF5252), modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(msg.locationName, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                if (msg.locationCoords.isNotBlank()) {
+                                    Text(msg.locationCoords, color = subColor, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        "call" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (msg.callIsVideo) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                contentDescription = null,
+                                tint = textColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(msg.callLabel.ifBlank { "Cuộc gọi" }, color = textColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                if (msg.callDuration > 0) {
+                                    Text(formatDurationSec(msg.callDuration), color = subColor, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        "contact" -> Row(
+                            modifier = Modifier
+                                .clip(RoundedRectangle(12.dp))
+                                .background(Color.Black.copy(alpha = 0.12f))
+                                .clickable {
+                                    if (msg.contactUid.isNotBlank()) onOpenProfile(msg.contactUid)
+                                }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ZaluxAvatar(msg.contactName.ifBlank { "Z" }, msg.contactAvatar, 36.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(msg.contactName, color = textColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                if (msg.contactPhone.isNotBlank()) {
+                                    Text(msg.contactPhone, color = subColor, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        "link" -> Column(
+                            modifier = Modifier
+                                .clip(RoundedRectangle(12.dp))
+                                .background(Color.Black.copy(alpha = 0.12f))
+                                .clickable {
+                                    if (msg.linkUrl.isNotBlank()) onOpenUrl(msg.linkUrl)
+                                }
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (msg.linkThumb.isNotBlank()) {
+                                PhotoImage(
+                                    url = msg.linkThumb,
+                                    contentDescription = null,
+                                    maxDimPx = 420,
+                                    modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedRectangle(8.dp)),
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Link, null, tint = textColor, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(msg.linkTitle.ifBlank { msg.linkUrl }, color = textColor, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            }
+                            if (msg.linkDesc.isNotBlank()) {
+                                Text(msg.linkDesc, color = subColor, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        "file" -> Row(
+                            modifier = Modifier
+                                .clip(RoundedRectangle(12.dp))
+                                .background(Color.Black.copy(alpha = 0.12f))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.InsertDriveFile, null, tint = textColor, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(msg.fileName.ifBlank { "Tệp đính kèm" }, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                val sz = formatBytes(msg.fileSize)
+                                if (sz.isNotEmpty()) {
+                                    Text(sz, color = subColor, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    // Rich OA / ZInstant Card
+                    msg.rich?.let { rich ->
+                        RichCardContent(rich, textColor, subColor, onOpenUrl)
+                    }
+
+                    // Poll Card
+                    msg.poll?.let { poll ->
+                        PollCardContent(poll, textColor, subColor, onVotePoll)
+                    }
+
+                    // Text body
+                    if (msg.text.isNotBlank() && msg.kind != "call") {
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = textColor,
+                        )
+                    }
+
+                    // Time + sending status
+                    if (msg.ts > 0L) {
+                        Text(
+                            text = if (msg.sending) "⏳ ${formatClockOnly(msg.ts)}" else formatClockOnly(msg.ts),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            color = subColor,
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                }
+            }
+
+            if (msg.reactions.isNotEmpty()) {
+                ReactionRow(msg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReactionRow(msg: MessageItem) {
+    val colors = LocalZaluxColors.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp),
+    ) {
+        msg.reactions.take(5).forEach { r ->
+            Box(
+                modifier = Modifier
+                    .clip(Capsule)
+                    .background(colors.glassElevated)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = if (r.count > 1) "${r.icon} ${r.count}" else r.icon,
+                    fontSize = 11.sp,
+                    color = colors.textPrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PollCardContent(
+    poll: PollData,
+    textColor: Color,
+    subColor: Color,
+    onVote: (Long, Long) -> Unit,
+) {
+    val totalVotes = poll.options.sumOf { it.votes }.coerceAtLeast(1L)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "📊 ${poll.question}",
+            color = textColor,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        poll.options.forEach { opt ->
+            val pct = (opt.votes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedRectangle(10.dp))
+                    .background(Color.Black.copy(alpha = if (opt.voted) 0.24f else 0.12f))
+                    .clickable { onVote(poll.pollId, opt.id) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = (if (opt.voted) "✓ " else "") + opt.title,
+                        color = textColor,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("${opt.votes} (${(pct * 100).toInt()}%)", color = subColor, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -514,231 +1039,471 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ActionChip(
+private fun RichCardContent(
+    rich: RichCardData,
+    textColor: Color,
+    subColor: Color,
+    onOpenUrl: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (rich.banner.isNotBlank()) {
+            PhotoImage(
+                url = rich.banner,
+                contentDescription = null,
+                maxDimPx = 560,
+                modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedRectangle(10.dp)),
+            )
+        }
+        if (rich.title.isNotBlank()) {
+            Text(rich.title, color = textColor, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (rich.subtitle.isNotBlank()) {
+            Text(rich.subtitle, color = subColor, style = MaterialTheme.typography.bodySmall)
+        }
+        if (rich.rows.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedRectangle(10.dp))
+                    .background(Color.Black.copy(alpha = 0.10f))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                rich.rows.forEach { r ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(r.key, color = subColor, style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.width(8.dp))
+                        Text(r.value, color = textColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        rich.buttons.take(3).forEach { btn ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(Capsule)
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .clickable { if (btn.url.isNotBlank()) onOpenUrl(btn.url) }
+                    .padding(vertical = 7.dp, horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(btn.label, color = textColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MessageActionSheet(
+    msg: MessageItem,
+    backdrop: Backdrop,
+    glassEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onReact: (String) -> Unit,
+    onReply: () -> Unit,
+    onPin: () -> Unit,
+    onForward: () -> Unit,
+    onCopy: () -> Unit,
+    onRecall: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        FloatingGlassSurface(
+            backdrop = backdrop,
+            glassEnabled = glassEnabled,
+            shape = RoundedRectangle(24.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    reactionEmojis.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(colors.glassSurface)
+                                .clickable { onReact(emoji) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(emoji, fontSize = 18.sp)
+                        }
+                    }
+                }
+
+                ActionOptionRow(Icons.AutoMirrored.Rounded.Reply, "Trả lời", colors.textPrimary, onReply)
+                ActionOptionRow(Icons.Rounded.PushPin, "Ghim tin nhắn", colors.accent, onPin)
+                ActionOptionRow(Icons.AutoMirrored.Rounded.Forward, "Chuyển tiếp", colors.textPrimary, onForward)
+                if (msg.text.isNotBlank()) {
+                    ActionOptionRow(Icons.Rounded.ContentCopy, "Sao chép nội dung", colors.textPrimary, onCopy)
+                }
+                if (msg.fromMe && !msg.recalled) {
+                    ActionOptionRow(Icons.Rounded.Undo, "Thu hồi tin nhắn", colors.danger, onRecall)
+                }
+                ActionOptionRow(Icons.Rounded.DeleteOutline, "Xoá ở phía tôi", colors.danger, onDelete)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    color: Color = LocalZaluxColors.current.textPrimary,
+    tint: Color,
     onClick: () -> Unit,
 ) {
+    FastCard(shape = RoundedRectangle(14.dp), onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = tint, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun ForwardMessageDialog(
+    threads: List<ThreadItem>,
+    onDismiss: () -> Unit,
+    onConfirm: (List<String>) -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    val selected = remember { mutableStateListOf<String>() }
+    Dialog(onDismissRequest = onDismiss) {
+        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("Chuyển tiếp tới", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(threads.take(40), key = { it.id }) { t ->
+                        val isSel = t.id in selected
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedRectangle(12.dp))
+                                .clickable {
+                                    if (isSel) selected.remove(t.id) else selected.add(t.id)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = isSel, onCheckedChange = {
+                                if (isSel) selected.remove(t.id) else selected.add(t.id)
+                            })
+                            Spacer(Modifier.width(6.dp))
+                            ZaluxAvatar(t.name, t.avatar, 32.dp, isCloud = t.cloud)
+                            Spacer(Modifier.width(8.dp))
+                            Text(t.name, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FastCard(shape = Capsule, onClick = onDismiss) {
+                        Text("Huỷ", color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FastCard(
+                        shape = Capsule,
+                        surfaceColor = colors.accent,
+                        onClick = { onConfirm(selected.toList()) },
+                    ) {
+                        Text("Gửi (${selected.size})", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InChatSearchDialog(
+    threadId: String,
+    state: ZaluxUiState,
+    onQueryChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Search, null, tint = colors.accent)
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (state.searchQuery.isEmpty()) {
+                            Text("Tìm tin nhắn trong hội thoại...", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        BasicTextField(
+                            value = state.searchQuery,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            cursorBrush = SolidColor(colors.accent),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, null, tint = colors.textSecondary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                val scoped = state.searchResults.filter { it.threadId == threadId || threadId.isBlank() }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(scoped, key = { "${it.msgId}_${it.ts}" }) { r ->
+                        FastCard(shape = RoundedRectangle(12.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(r.sender.ifBlank { "Tin nhắn" }, color = colors.accent, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(formatShortTime(r.ts), color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text(r.text, color = colors.textPrimary, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatePollDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, List<String>, Boolean, Boolean) -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    var question by remember { mutableStateOf("") }
+    var opt1 by remember { mutableStateOf("") }
+    var opt2 by remember { mutableStateOf("") }
+    var opt3 by remember { mutableStateOf("") }
+    var multi by remember { mutableStateOf(true) }
+    var anon by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tạo bình chọn nhóm", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                DialogInputField(question, { question = it }, "Câu hỏi bình chọn...")
+                DialogInputField(opt1, { opt1 = it }, "Lựa chọn 1...")
+                DialogInputField(opt2, { opt2 = it }, "Lựa chọn 2...")
+                DialogInputField(opt3, { opt3 = it }, "Lựa chọn 3 (tuỳ chọn)...")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = multi, onCheckedChange = { multi = it })
+                    Text("Chọn nhiều phương án", color = colors.textPrimary, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = anon, onCheckedChange = { anon = it })
+                    Text("Bình chọn ẩn danh", color = colors.textPrimary, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FastCard(shape = Capsule, onClick = onDismiss) {
+                        Text("Huỷ", color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FastCard(
+                        shape = Capsule,
+                        surfaceColor = colors.accent,
+                        onClick = { onCreate(question, listOf(opt1, opt2, opt3), multi, anon) },
+                    ) {
+                        Text("Tạo", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogInputField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
     val colors = LocalZaluxColors.current
     Box(
         modifier = Modifier
-            .clip(Capsule())
-            .background(colors.accentSoft.copy(alpha = 0.45f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .fillMaxWidth()
+            .clip(RoundedRectangle(12.dp))
+            .background(colors.bgBottom.copy(alpha = 0.45f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = color,
+        if (value.isEmpty()) Text(placeholder, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            cursorBrush = SolidColor(colors.accent),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubbleRow(
-    msg: MessageItem,
-    isGroup: Boolean,
-    dp: DisplayProfile,
-    backdrop: Backdrop,
-    glassEnabled: Boolean,
-    onLongOrTap: () -> Unit,
-    onVotePoll: (Long, Long) -> Unit,
-    onPhotoClick: (String) -> Unit,
+private fun GroupInfoDialog(
+    group: GroupInfoData,
+    onDismiss: () -> Unit,
+    onMemberClick: (String) -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val maxBubbleW = if (dp.isWatch) {
-        (dp.widthDp * 0.84f).dp
-    } else if (dp.isTwoPane) {
-        (dp.widthDp * 0.44f).dp.coerceIn(220.dp, 460.dp)
-    } else {
-        (dp.widthDp * 0.78f).dp
-    }
-
-    val bubbleColor = if (msg.fromMe) colors.bubbleMe else colors.bubbleThem
-    val textColor = if (msg.fromMe) colors.bubbleMeText else colors.bubbleThemText
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (msg.fromMe) Arrangement.End else Arrangement.Start,
-    ) {
-        LiquidGlassSurface(
-            backdrop = backdrop,
-            glassEnabled = glassEnabled && !msg.fromMe,
-            shape = RoundedRectangle(18f.dp),
-            surfaceColor = bubbleColor,
-            blurRadius = 10.dp,
-            refractionHeight = 6.dp,
-            refractionAmount = 14.dp,
-            modifier = Modifier
-                .widthIn(max = maxBubbleW)
-                .combinedClickable(
-                    onClick = onLongOrTap,
-                    onLongClick = onLongOrTap,
-                ),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (!msg.fromMe && isGroup && msg.sender.isNotBlank()) {
-                    Text(
-                        text = msg.sender,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.accent,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                }
-
-                if (msg.quote != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = if (msg.fromMe) 0.18f else 0.10f))
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                    ) {
-                        Column {
-                            if (msg.quote.author.isNotBlank()) {
-                                Text(
-                                    text = msg.quote.author,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (msg.fromMe) Color.White.copy(alpha = 0.85f) else colors.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            Text(
-                                text = msg.quote.msg,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = textColor.copy(alpha = 0.82f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+    Dialog(onDismissRequest = onDismiss) {
+        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ZaluxAvatar(group.name, group.avatar, 50.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(group.name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                        Text("${group.total} thành viên", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                     }
-                    Spacer(Modifier.height(6.dp))
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = colors.textSecondary) }
                 }
-
-                if (msg.photoUrl.isNotBlank() && !msg.recalled) {
-                    AsyncZaloPhoto(
-                        url = msg.photoUrl,
-                        maxDecodePx = dp.maxPhotoDecodePx,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 90.dp, max = if (dp.isWatch) 140.dp else 260.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                        onClick = { onPhotoClick(msg.photoHdUrl.ifBlank { msg.photoUrl }) },
-                    )
+                if (group.desc.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
+                    Text(group.desc, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                 }
-
-                if (msg.fileName.isNotBlank() && !msg.recalled) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.Black.copy(alpha = 0.12f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Description,
-                            contentDescription = null,
-                            tint = textColor,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                text = msg.fileName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = textColor,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            val sz = formatFileSize(msg.fileSize)
-                            if (sz.isNotEmpty()) {
-                                Text(
-                                    text = sz,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = textColor.copy(alpha = 0.72f),
-                                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(group.members, key = { it.uid }) { m ->
+                        FastCard(shape = RoundedRectangle(14.dp), onClick = { onMemberClick(m.uid) }) {
+                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ZaluxAvatar(m.name, m.avatar, 34.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(m.name, color = colors.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (m.admin) {
+                                    Text("Trưởng/Phó", style = MaterialTheme.typography.labelSmall, color = colors.accent)
+                                }
                             }
                         }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                if (msg.text.isNotBlank() && (msg.photoUrl.isBlank() || msg.text != "[Ảnh]")) {
-                    Text(
-                        text = msg.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontStyle = if (msg.recalled) FontStyle.Italic else FontStyle.Normal,
-                        color = if (msg.recalled) textColor.copy(alpha = 0.65f) else textColor,
-                    )
-                }
-
-                if (msg.poll != null && !msg.recalled) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = msg.poll.question,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = textColor,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    msg.poll.options.forEach { opt ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (opt.voted) colors.accentSoft.copy(alpha = 0.6f)
-                                    else Color.Black.copy(alpha = 0.12f)
-                                )
-                                .clickable { onVotePoll(msg.poll.pollId, opt.id) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (opt.voted) "✓ ${opt.title}" else opt.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = textColor,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "${opt.votes}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = textColor.copy(alpha = 0.8f),
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(3.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (msg.reactions.isNotEmpty()) {
-                        Text(
-                            text = msg.reactions.joinToString(" ") {
-                                if (it.count > 1) "${it.icon}${it.count}" else it.icon
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColor,
-                        )
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-                    val ts = formatShortTime(msg.ts)
-                    if (ts.isNotEmpty()) {
-                        Text(
-                            text = ts,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColor.copy(alpha = 0.68f),
-                        )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun UserProfileDialog(
+    prof: UserProfileData,
+    onDismiss: () -> Unit,
+    onChat: () -> Unit,
+    onCall: () -> Unit,
+    onAddFriend: () -> Unit,
+) {
+    val colors = LocalZaluxColors.current
+    Dialog(onDismissRequest = onDismiss) {
+        FastCard(shape = RoundedRectangle(24.dp), surfaceColor = colors.glassElevated) {
+            Column(
+                Modifier.fillMaxWidth().padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ZaluxAvatar(prof.name, prof.avatar, 68.dp, online = prof.online)
+                Text(prof.name, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                if (prof.status.isNotBlank()) {
+                    Text(prof.status, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                }
+                if (prof.phone.isNotBlank()) {
+                    Text("SĐT: ${prof.phone}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                }
+                if (prof.sdob.isNotBlank()) {
+                    Text("Ngày sinh: ${prof.sdob}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FastCard(shape = Capsule, surfaceColor = colors.accent, onClick = onChat) {
+                        Text("Nhắn tin", color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.SemiBold)
+                    }
+                    FastCard(shape = Capsule, onClick = onCall) {
+                        Text("Gọi", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                    }
+                    if (!prof.isFriend) {
+                        FastCard(shape = Capsule, onClick = onAddFriend) {
+                            Text("Kết bạn", color = colors.accent, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoLightboxOverlay(
+    url: String,
+    backdrop: Backdrop,
+    glassEnabled: Boolean,
+    onSave: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(onClick = onClose),
+        ) {
+            PhotoImage(
+                url = url,
+                contentDescription = "Ảnh phóng to",
+                maxDimPx = 1440,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LiquidButton(
+                    onClick = onSave,
+                    backdrop = backdrop,
+                    tint = Color(0xFF007AFF),
+                    glassEnabled = glassEnabled,
+                    isDarkTheme = true,
+                ) {
+                    Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Text("Lưu ảnh", color = Color.White)
+                }
+                LiquidButton(
+                    onClick = onClose,
+                    backdrop = backdrop,
+                    glassEnabled = glassEnabled,
+                    isDarkTheme = true,
+                ) {
+                    Icon(Icons.Rounded.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun canGroupMessages(prev: MessageItem, cur: MessageItem): Boolean {
+    if (prev.isSystem || cur.isSystem || prev.recalled || cur.recalled) return false
+    if (prev.fromMe != cur.fromMe) return false
+    val sameSender = (prev.senderUid.isNotEmpty() && prev.senderUid == cur.senderUid) ||
+        (prev.sender.isNotEmpty() && prev.sender == cur.sender)
+    if (!sameSender) return false
+    return abs(cur.ts - prev.ts) <= 180_000L
+}
+
+private fun isSameDay(ts1: Long, ts2: Long): Boolean {
+    if (ts1 <= 0L || ts2 <= 0L) return true
+    val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
+    val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
+    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
 }
