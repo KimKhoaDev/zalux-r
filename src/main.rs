@@ -31,7 +31,6 @@ use gpui::{
 };
 use gpui_component::Root;
 
-#[cfg(target_os = "macos")]
 gpui::actions!(
     zalux,
     [
@@ -812,6 +811,49 @@ fn main() {
             cx.on_action(move |_: &CloseActiveWindow, cx| {
                 if let Some(win) = cx.active_window() {
                     let _ = win.update(cx, |_, window, _| window.remove_window());
+                }
+            });
+        }
+
+        // Windows/Linux: tương đương phím tắt cửa sổ của macOS. Thu nhỏ/Phóng to/Đóng
+        // vẫn qua các nút trên titlebar tự vẽ (CSD); chỉ bổ sung phím không có sẵn trên OS.
+        #[cfg(not(target_os = "macos"))]
+        {
+            use gpui::KeyBinding;
+            cx.bind_keys([
+                KeyBinding::new("ctrl-q", AppQuit, None),
+                KeyBinding::new("ctrl-,", OpenSettings, None),
+                KeyBinding::new("f11", ToggleActiveWindowFullScreen, None),
+            ]);
+            let store_quit = store.clone();
+            cx.on_action(move |_: &AppQuit, cx| {
+                let no_visible_window = cx.windows().is_empty();
+                store_quit.update(cx, |s, cx| {
+                    if no_visible_window || system::register_quit_press() {
+                        cx.emit(app::AppEvent::QuitApp);
+                    } else {
+                        let lang = s.lang();
+                        s.show_toast(
+                            i18n::t(lang, "Nhấn Ctrl+Q lần nữa để thoát", "Press Ctrl+Q again to quit"),
+                            false,
+                            cx,
+                        );
+                    }
+                });
+            });
+            let store_settings = store.clone();
+            cx.on_action(move |_: &OpenSettings, cx| {
+                store_settings.update(cx, |s, cx| {
+                    if s.logged_in {
+                        s.settings_open = true;
+                        s.sticker_open = false;
+                        cx.notify();
+                    }
+                });
+            });
+            cx.on_action(move |_: &ToggleActiveWindowFullScreen, cx| {
+                if let Some(win) = cx.active_window() {
+                    let _ = win.update(cx, |_, window, _| window.toggle_fullscreen());
                 }
             });
         }
