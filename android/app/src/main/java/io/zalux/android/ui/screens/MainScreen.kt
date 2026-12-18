@@ -172,6 +172,8 @@ fun ZaluxRootScreen(
                             onHangup = { vm.callHangup() },
                             onToggleMute = { vm.callToggleMute() },
                             onToggleSpeaker = { vm.callToggleSpeaker() },
+                            onToggleCamera = { vm.callToggleCamera() },
+                            onSwitchCamera = { vm.callSwitchCamera() },
                         )
                     },
                 )
@@ -294,6 +296,8 @@ fun ZaluxRootScreen(
                     onHangup = { vm.callHangup() },
                     onToggleMute = { vm.callToggleMute() },
                     onToggleSpeaker = { vm.callToggleSpeaker() },
+                    onToggleCamera = { vm.callToggleCamera() },
+                    onSwitchCamera = { vm.callSwitchCamera() },
                 )
             },
         )

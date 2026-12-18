@@ -247,8 +247,13 @@ data class CallOverlay(
     val peerName: String,
     val status: String,
     val video: Boolean,
-    val muted: Boolean,
-    val speakerOff: Boolean,
+    val camOn: Boolean = false,
+    val peerCamOn: Boolean = false,
+    val peerMuted: Boolean = false,
+    val frontCamera: Boolean = true,
+    val muted: Boolean = false,
+    val speakerOff: Boolean = false,
+    val connectedAtMs: Long = 0L,
 )
 
 @Immutable

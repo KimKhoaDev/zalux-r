@@ -667,7 +667,7 @@ impl BridgeCore {
         self.rt.block_on(async { self.core.photo_raw(url).await.ok() })
     }
 
-    pub fn call_invite(&self, peer_uid: &str, peer_name: &str, is_group: bool) -> Value {
+    pub fn call_invite(&self, peer_uid: &str, peer_name: &str, is_group: bool, video: bool) -> Value {
         self.rt.block_on(async {
             if is_group {
                 match zalo_app::group_engine::start(
@@ -675,7 +675,7 @@ impl BridgeCore {
                     peer_uid,
                     peer_name,
                     "",
-                    false,
+                    video,
                     &[],
                 )
                 .await
@@ -684,7 +684,7 @@ impl BridgeCore {
                     Err(e) => err_json(e),
                 }
             } else {
-                match zalo_app::call_engine::invite(&self.core, peer_uid, false) {
+                match zalo_app::call_engine::invite(&self.core, peer_uid, video) {
                     Ok(cid) => json!({ "ok": true, "call_id": cid.to_string() }),
                     Err(e) => err_json(e),
                 }
@@ -712,12 +712,32 @@ impl BridgeCore {
         })
     }
 
+    pub fn call_set_camera(&self, on: bool, is_group: bool) -> Value {
+        self.rt.block_on(async {
+            if is_group {
+                match zalo_app::group_engine::set_camera(&self.core, on).await {
+                    Ok(_) => ok_json(),
+                    Err(e) => err_json(e),
+                }
+            } else {
+                zalo_app::call_engine::set_camera(&self.core, on);
+                ok_json()
+            }
+        })
+    }
+
     pub fn call_decline(&self, call_id: &str, is_group: bool) -> Value {
         self.rt.block_on(async {
             if is_group {
                 let _ = zalo_app::group_engine::decline(&self.core, call_id).await;
             } else if let Ok(id) = call_id.parse::<u64>() {
                 zalo_app::call_engine::decline(&self.core, id);
+            }
+            #[cfg(target_os = "android")]
+            {
+                zalo_media::audio::android_clear_audio_queues();
+                zalo_media::video::android_clear_video_tx();
+                zalo_app::call_video::android_clear_video_rx();
             }
             ok_json()
         })
@@ -729,6 +749,12 @@ impl BridgeCore {
                 let _ = zalo_app::group_engine::hangup(&self.core).await;
             } else {
                 zalo_app::call_engine::hangup(&self.core);
+            }
+            #[cfg(target_os = "android")]
+            {
+                zalo_media::audio::android_clear_audio_queues();
+                zalo_media::video::android_clear_video_tx();
+                zalo_app::call_video::android_clear_video_rx();
             }
             ok_json()
         })

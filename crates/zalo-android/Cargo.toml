@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 zalo-app = { path = "../zalo-app" }
 zalo-core = { path = "../zalo-core" }
+zalo-media = { path = "../zalo-media" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

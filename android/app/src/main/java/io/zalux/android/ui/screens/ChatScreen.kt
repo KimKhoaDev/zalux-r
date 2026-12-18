@@ -1,5 +1,7 @@
 package io.zalux.android.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Poll
@@ -66,12 +70,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import io.zalux.android.media.VoiceRecorder
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,13 +135,56 @@ fun ChatScreen(
     onBack: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
+    val context = LocalContext.current
     val glassEnabled = state.settings.liquidGlassEnabled
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
 
-    // Local composer text prevents ViewModel StateFlow churn on every keystroke!
+    // Local composer text & inline voice recorder state
     var composerText by remember(thread.id) { mutableStateOf("") }
     var pinnedExpanded by remember(thread.id) { mutableStateOf(false) }
+
+    val voiceRecorder = remember { VoiceRecorder() }
+    var isRecordingVoice by remember(thread.id) { mutableStateOf(false) }
+    var recordSecs by remember { mutableLongStateOf(0L) }
+    var recordLevel by remember { mutableIntStateOf(0) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (voiceRecorder.start(context)) {
+                isRecordingVoice = true
+                recordSecs = 0L
+            } else {
+                vm.showToast("Không khởi tạo được micro ghi âm")
+            }
+        } else {
+            vm.showToast("Cần quyền micro để ghi âm")
+        }
+    }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            val t0 = System.currentTimeMillis()
+            while (isActive && isRecordingVoice) {
+                recordSecs = (System.currentTimeMillis() - t0) / 1000L
+                recordLevel = (voiceRecorder.maxAmplitude() / 2200).coerceIn(0, 8)
+                delay(150L)
+            }
+        } else {
+            recordSecs = 0L
+            recordLevel = 0
+        }
+    }
+
+    DisposableEffect(thread.id) {
+        onDispose {
+            if (isRecordingVoice) {
+                voiceRecorder.cancel()
+            }
+        }
+    }
 
     val listState = rememberLazyListState()
     LaunchedEffect(state.scrollToBottomNonce) {
@@ -335,10 +390,18 @@ fun ChatScreen(
                         }
                         if (!thread.cloud && !thread.oa) {
                             IconButton(
-                                onClick = { vm.callInvite(thread.id, thread.name, thread.group) },
-                                modifier = Modifier.size(36.dp),
+                                onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = false) },
+                                modifier = Modifier.size(34.dp),
                             ) {
-                                Icon(Icons.Rounded.Call, "Gọi", tint = colors.accent, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Rounded.Call, "Gọi thoại", tint = colors.accent, modifier = Modifier.size(19.dp))
+                            }
+                            if (!dp.isWatch || !thread.group) {
+                                IconButton(
+                                    onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = true) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Videocam, "Gọi video", tint = colors.accent, modifier = Modifier.size(20.dp))
+                                }
                             }
                         }
                     }
@@ -462,70 +525,172 @@ fun ChatScreen(
                     refractionAmount = 18.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = { filePicker.launch("*/*") },
-                            modifier = Modifier.size(if (dp.isWatch) 34.dp else 40.dp),
-                        ) {
-                            Icon(Icons.Rounded.AttachFile, "Đính kèm", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-                        }
-
-                        Box(
+                    if (isRecordingVoice) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (composerText.isEmpty()) {
-                                Text(
-                                    text = if (dp.isWatch) "Nhắn tin..." else "Nhập tin nhắn...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textSecondary,
+                            IconButton(
+                                onClick = {
+                                    voiceRecorder.cancel()
+                                    isRecordingVoice = false
+                                },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, "Huỷ ghi âm", tint = colors.danger, modifier = Modifier.size(20.dp))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.danger),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = formatDurationSec(recordSecs),
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                for (barIdx in 0 until 8) {
+                                    val lit = barIdx <= recordLevel
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(if (lit) 16.dp else 7.dp)
+                                            .clip(Capsule())
+                                            .background(if (lit) colors.accent else colors.textSecondary.copy(alpha = 0.35f)),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(if (dp.isWatch) 34.dp else 40.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent)
+                                    .clickable {
+                                        val recorded = voiceRecorder.stopAndGetFile()
+                                        isRecordingVoice = false
+                                        if (recorded != null) {
+                                            vm.sendVoiceFile(recorded)
+                                        } else {
+                                            vm.showToast("Ghi âm quá ngắn")
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Send,
+                                    "Gửi ghi âm",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
-                            BasicTextField(
-                                value = composerText,
-                                onValueChange = { composerText = it },
-                                maxLines = 4,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        if (composerText.isNotBlank()) {
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = { filePicker.launch("*/*") },
+                                modifier = Modifier.size(if (dp.isWatch) 34.dp else 40.dp),
+                            ) {
+                                Icon(Icons.Rounded.AttachFile, "Đính kèm", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                            ) {
+                                if (composerText.isEmpty()) {
+                                    Text(
+                                        text = if (dp.isWatch) "Nhắn tin..." else "Nhập tin nhắn...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = composerText,
+                                    onValueChange = { composerText = it },
+                                    maxLines = 4,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (composerText.isNotBlank()) {
+                                                val txt = composerText
+                                                composerText = ""
+                                                vm.sendText(txt)
+                                            }
+                                        },
+                                    ),
+                                    cursorBrush = SolidColor(colors.accent),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            if (composerText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (dp.isWatch) 34.dp else 40.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.accent)
+                                        .clickable {
                                             val txt = composerText
                                             composerText = ""
                                             vm.sendText(txt)
-                                        }
-                                    },
-                                ),
-                                cursorBrush = SolidColor(colors.accent),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-
-                        val canSend = composerText.isNotBlank()
-                        Box(
-                            modifier = Modifier
-                                .size(if (dp.isWatch) 34.dp else 40.dp)
-                                .clip(CircleShape)
-                                .background(if (canSend) colors.accent else colors.glassElevated)
-                                .clickable(enabled = canSend) {
-                                    val txt = composerText
-                                    composerText = ""
-                                    vm.sendText(txt)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.Send,
-                                "Gửi",
-                                tint = if (canSend) Color.White else colors.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.Send,
+                                        "Gửi",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (dp.isWatch) 34.dp else 40.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.glassElevated)
+                                        .clickable {
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!granted) {
+                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            } else if (voiceRecorder.start(context)) {
+                                                isRecordingVoice = true
+                                                recordSecs = 0L
+                                            } else {
+                                                vm.showToast("Không khởi tạo được micro ghi âm")
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Mic,
+                                        "Ghi âm",
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -916,20 +1081,32 @@ private fun MessageItemView(
                             }
                         }
 
-                        "file" -> Row(
-                            modifier = Modifier
-                                .clip(RoundedRectangle(12.dp))
-                                .background(Color.Black.copy(alpha = 0.12f))
-                                .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.InsertDriveFile, null, tint = textColor, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(msg.fileName.ifBlank { "Tệp đính kèm" }, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                val sz = formatBytes(msg.fileSize)
-                                if (sz.isNotEmpty()) {
-                                    Text(sz, color = subColor, style = MaterialTheme.typography.labelSmall)
+                        "file" -> {
+                            val isAudioClip = msg.fileName.endsWith(".m4a", true) ||
+                                msg.fileName.endsWith(".aac", true) ||
+                                msg.fileName.endsWith(".ogg", true) ||
+                                msg.fileName.endsWith(".mp3", true) ||
+                                msg.fileName.endsWith(".wav", true)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedRectangle(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.12f))
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (isAudioClip) Icons.Rounded.Audiotrack else Icons.Rounded.InsertDriveFile,
+                                    null,
+                                    tint = textColor,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(msg.fileName.ifBlank { "Tệp đính kèm" }, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    val sz = formatBytes(msg.fileSize)
+                                    if (sz.isNotEmpty()) {
+                                        Text(sz, color = subColor, style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }

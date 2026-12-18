@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -910,31 +910,112 @@ impl CpalPlayback {
 use cpal_backend::{CpalCapture, CpalPlayback};
 
 #[cfg(target_os = "android")]
-struct CpalCapture;
+mod android_bridge {
+    use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
-#[cfg(target_os = "android")]
-impl CpalCapture {
-    fn open(_dev_name_hint: &str) -> Option<Self> {
-        None
+    static MIC_TX: OnceLock<Mutex<Option<SyncSender<Vec<i16>>>>> = OnceLock::new();
+    static SPK_RX: OnceLock<Mutex<Option<Receiver<Vec<i16>>>>> = OnceLock::new();
+
+    pub fn push_mic_pcm(samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        let lock = MIC_TX.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = lock.lock() {
+            if let Some(tx) = guard.as_ref() {
+                for chunk in samples.chunks(super::FRAME_SAMPLES) {
+                    if chunk.len() == super::FRAME_SAMPLES {
+                        let _ = tx.try_send(chunk.to_vec());
+                    }
+                }
+            }
+        }
     }
 
-    fn recv_frame(&self, _stop: &AtomicBool, _reload: &AtomicBool) -> Option<Vec<i16>> {
-        None
+    pub fn poll_speaker_pcm(timeout_ms: u64) -> Option<Vec<i16>> {
+        let rx_arc = SPK_RX.get_or_init(|| Mutex::new(None));
+        let guard = rx_arc.lock().ok()?;
+        let rx = guard.as_ref()?;
+        rx.recv_timeout(Duration::from_millis(timeout_ms.clamp(5, 100))).ok()
+    }
+
+    pub fn clear_queues() {
+        if let Some(lock) = MIC_TX.get() {
+            if let Ok(mut g) = lock.lock() {
+                *g = None;
+            }
+        }
+        if let Some(lock) = SPK_RX.get() {
+            if let Ok(mut g) = lock.lock() {
+                *g = None;
+            }
+        }
+    }
+
+    pub struct CpalCapture {
+        rx: Receiver<Vec<i16>>,
+    }
+
+    impl CpalCapture {
+        pub fn open(_dev_name_hint: &str) -> Option<Self> {
+            let (tx, rx) = sync_channel::<Vec<i16>>(10);
+            let lock = MIC_TX.get_or_init(|| Mutex::new(None));
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(tx);
+            }
+            Some(Self { rx })
+        }
+
+        pub fn recv_frame(&self, stop: &AtomicBool, reload: &AtomicBool) -> Option<Vec<i16>> {
+            while !stop.load(Ordering::Relaxed) && !reload.load(Ordering::Relaxed) {
+                if let Ok(frame) = self.rx.recv_timeout(Duration::from_millis(40)) {
+                    return Some(frame);
+                }
+            }
+            None
+        }
+    }
+
+    pub struct CpalPlayback {
+        tx: SyncSender<Vec<i16>>,
+    }
+
+    impl CpalPlayback {
+        pub fn open(_dev_name_hint: &str) -> Option<Self> {
+            let (tx, rx) = sync_channel::<Vec<i16>>(16);
+            let lock = SPK_RX.get_or_init(|| Mutex::new(None));
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(rx);
+            }
+            Some(Self { tx })
+        }
+
+        pub fn write_pcm_16k(&self, pcm: &[i16]) -> bool {
+            let _ = self.tx.try_send(pcm.to_vec());
+            true
+        }
     }
 }
 
 #[cfg(target_os = "android")]
-struct CpalPlayback;
+use android_bridge::{CpalCapture, CpalPlayback};
 
 #[cfg(target_os = "android")]
-impl CpalPlayback {
-    fn open(_dev_name_hint: &str) -> Option<Self> {
-        None
-    }
+pub fn android_push_mic_pcm(samples: &[i16]) {
+    android_bridge::push_mic_pcm(samples);
+}
 
-    fn write_pcm_16k(&self, _pcm: &[i16]) -> bool {
-        false
-    }
+#[cfg(target_os = "android")]
+pub fn android_poll_speaker_pcm(timeout_ms: u64) -> Option<Vec<i16>> {
+    android_bridge::poll_speaker_pcm(timeout_ms)
+}
+
+#[cfg(target_os = "android")]
+pub fn android_clear_audio_queues() {
+    android_bridge::clear_queues();
 }
 
 #[derive(Debug, Error)]

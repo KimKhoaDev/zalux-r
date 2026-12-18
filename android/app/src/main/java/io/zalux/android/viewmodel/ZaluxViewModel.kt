@@ -34,6 +34,7 @@ import io.zalux.android.model.UiSettings
 import io.zalux.android.model.UserProfileData
 import io.zalux.android.model.VaultStatus
 import io.zalux.android.model.WatchModePref
+import io.zalux.android.media.CallMediaEngine
 import io.zalux.android.notify.NotificationHelper
 import io.zalux.android.notify.ZaluxKeepAliveService
 import io.zalux.android.storage.VaultStorage
@@ -140,6 +141,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         VoicePlayer.stop()
+        CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
         super.onCleared()
     }
@@ -748,26 +750,40 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 showToast("Không đọc được tệp đã chọn")
                 return@launch
             }
-            showToast("Đang gửi tệp...")
-            val (msgs, ok, err) = withContext(Dispatchers.IO) {
-                val obj = parseObj(ZaloBridge.nativeSendFile(tid, path))
-                val parsed = withContext(Dispatchers.Default) {
-                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
-                }
-                Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+            sendLocalFilePath(tid, path, label = "tệp")
+        }
+    }
+
+    fun sendVoiceFile(file: File) {
+        val tid = _state.value.selectedThreadId ?: run {
+            runCatching { file.delete() }
+            return
+        }
+        viewModelScope.launch {
+            sendLocalFilePath(tid, file.absolutePath, label = "ghi âm")
+        }
+    }
+
+    private suspend fun sendLocalFilePath(tid: String, path: String, label: String) {
+        showToast("Đang gửi $label...")
+        val (msgs, ok, err) = withContext(Dispatchers.IO) {
+            val obj = parseObj(ZaloBridge.nativeSendFile(tid, path))
+            val parsed = withContext(Dispatchers.Default) {
+                JsonParsers.parseMessages(obj.optJSONArray("messages"))
             }
-            runCatching { File(path).delete() }
-            if (!ok) {
-                showToast("Gửi tệp thất bại: $err")
-            } else {
-                if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
-                    _state.update { cur ->
-                        cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
-                    }
+            Triple(parsed, obj.optBoolean("ok", false), obj.optString("error", ""))
+        }
+        runCatching { File(path).delete() }
+        if (!ok) {
+            showToast("Gửi $label thất bại: $err")
+        } else {
+            if (_state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
+                _state.update { cur ->
+                    cur.copy(messages = msgs, scrollToBottomNonce = cur.scrollToBottomNonce + 1)
                 }
-                scheduleLocalThreadsReload()
-                showToast("Đã gửi tệp")
             }
+            scheduleLocalThreadsReload()
+            showToast("Đã gửi $label")
         }
     }
 
@@ -1285,6 +1301,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun logout(wipe: Boolean = true) {
         periodicJob?.cancel()
         VoicePlayer.stop()
+        CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
         ZaluxKeepAliveService.stop(getApplication())
         viewModelScope.launch {
@@ -1300,10 +1317,10 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun callInvite(peerUid: String, peerName: String, isGroup: Boolean) {
+    fun callInvite(peerUid: String, peerName: String, isGroup: Boolean, video: Boolean = false) {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                parseObj(ZaloBridge.nativeCallInvite(peerUid, peerName, isGroup))
+                parseObj(ZaloBridge.nativeCallInvite(peerUid, peerName, isGroup, video))
             }
             if (!res.optBoolean("ok", false)) {
                 showToast("Không gọi được: ${res.optString("error", "")}")
@@ -1326,6 +1343,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun callDecline() {
         val c = _state.value.call ?: return
+        CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
         _state.update { it.copy(call = null) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1335,6 +1353,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun callHangup() {
         val c = _state.value.call ?: return
+        CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
         _state.update { it.copy(call = null) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1354,10 +1373,25 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun callToggleSpeaker() {
         val c = _state.value.call ?: return
         val next = !c.speakerOff
+        CallMediaEngine.setSpeaker(getApplication(), !next)
         _state.update { it.copy(call = c.copy(speakerOff = next)) }
         viewModelScope.launch(Dispatchers.IO) {
             ZaloBridge.nativeCallSpeaker(next, c.isGroup)
         }
+    }
+
+    fun callToggleCamera() {
+        val c = _state.value.call ?: return
+        val next = !c.camOn
+        _state.update { it.copy(call = c.copy(camOn = next, video = c.video || next)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ZaloBridge.nativeCallSetCamera(next, c.isGroup)
+        }
+    }
+
+    fun callSwitchCamera() {
+        val c = _state.value.call ?: return
+        _state.update { it.copy(call = c.copy(frontCamera = !c.frontCamera)) }
     }
 
     fun showToast(msg: String) {
@@ -1554,6 +1588,20 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
             "call-state" -> applyCallState(p, isGroup = false)
             "group-call-state" -> applyCallState(p, isGroup = true)
+            "call-peer-cam" -> {
+                val on = p.optBoolean("cam_on", p.optBoolean("on", false))
+                _state.update { cur ->
+                    val c = cur.call ?: return@update cur
+                    cur.copy(call = c.copy(peerCamOn = on, video = c.video || on))
+                }
+            }
+            "call-peer-mute" -> {
+                val muted = p.optBoolean("muted", false)
+                _state.update { cur ->
+                    val c = cur.call ?: return@update cur
+                    cur.copy(call = c.copy(peerMuted = muted))
+                }
+            }
         }
     }
 
@@ -1573,21 +1621,29 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         val st = v.optString("state", v.optString("status", ""))
         val low = st.lowercase()
         val app = getApplication<Application>()
-        if (low in setOf("ended", "idle", "declined", "missed", "cancelled", "failed")) {
+        if (low in setOf("ended", "idle", "declined", "missed", "cancelled", "failed", "incoming-ended")) {
+            CallMediaEngine.stopAll(app)
             NotificationHelper.stopCallRinging(app)
             _state.update { it.copy(call = null) }
             return
         }
-        val callId = v.optString("callId", v.optString("call_id", ""))
-        val peerId = v.optString("peerId", v.optString("peer_uid", v.optString("groupId", "")))
+        val prev = _state.value.call
+        val callId = v.optString("callId", v.optString("call_id", prev?.callId ?: ""))
+        val peerId = v.optString("peerId", v.optString("peer_uid", v.optString("groupId", prev?.peerId ?: "")))
         val rawName = v.optString(
             "peerName",
             v.optString("peer_name", v.optString("groupName", v.optString("callerName", ""))),
         )
-        val peerName = rawName.ifBlank { peerId.ifBlank { if (isGroup) "Cuộc gọi nhóm" else "Cuộc gọi" } }
+        val peerName = rawName.ifBlank { prev?.peerName ?: peerId.ifBlank { if (isGroup) "Cuộc gọi nhóm" else "Cuộc gọi" } }
         val incoming = low == "ringing" || v.optBoolean("incoming", false)
-        val video = v.optBoolean("video", false)
-        val prev = _state.value.call
+        val video = v.optBoolean("video", prev?.video ?: false)
+        val camOn = if (v.has("cam_on")) v.optBoolean("cam_on", false) else (prev?.camOn ?: video)
+        val speakerOff = if (v.has("speaker_off")) v.optBoolean("speaker_off", false) else (prev?.speakerOff ?: !video)
+        val connectedAt = when {
+            (prev?.connectedAtMs ?: 0L) > 0L -> prev!!.connectedAtMs
+            low == "connected" -> System.currentTimeMillis()
+            else -> 0L
+        }
 
         val overlay = CallOverlay(
             isGroup = isGroup,
@@ -1597,8 +1653,13 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             peerName = peerName,
             status = st.ifBlank { "Đang kết nối..." },
             video = video,
+            camOn = camOn,
+            peerCamOn = prev?.peerCamOn ?: video,
+            peerMuted = prev?.peerMuted ?: false,
+            frontCamera = prev?.frontCamera ?: true,
             muted = prev?.muted ?: false,
-            speakerOff = prev?.speakerOff ?: false,
+            speakerOff = speakerOff,
+            connectedAtMs = connectedAt,
         )
         _state.update { it.copy(call = overlay) }
 

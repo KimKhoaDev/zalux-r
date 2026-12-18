@@ -7,7 +7,7 @@ pub mod bridge;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
@@ -597,10 +597,23 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCallInvite<
     peer_uid: JString<'a>,
     peer_name: JString<'a>,
     is_group: jboolean,
+    video: jboolean,
 ) -> JString<'a> {
     let pid = jstring_to_rust(&mut env, peer_uid);
     let pname = jstring_to_rust(&mut env, peer_name);
-    run_json(&mut env, |b| b.call_invite(&pid, &pname, is_group == JNI_TRUE))
+    run_json(&mut env, |b| {
+        b.call_invite(&pid, &pname, is_group == JNI_TRUE, video == JNI_TRUE)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCallSetCamera<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    on: jboolean,
+    is_group: jboolean,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.call_set_camera(on == JNI_TRUE, is_group == JNI_TRUE))
 }
 
 #[no_mangle]
@@ -670,4 +683,99 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCheckpointD
     _cls: JClass<'a>,
 ) -> JString<'a> {
     run_json(&mut env, |b| b.checkpoint_db())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePushCallAudio<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    pcm: JShortArray<'a>,
+) {
+    #[cfg(target_os = "android")]
+    {
+        if pcm.is_null() {
+            return;
+        }
+        if let Ok(len) = env.get_array_length(&pcm) {
+            if len > 0 {
+                let mut buf = vec![0i16; len as usize];
+                if env.get_short_array_region(&pcm, 0, &mut buf).is_ok() {
+                    zalo_media::audio::android_push_mic_pcm(&buf);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (env, pcm);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePollCallAudio<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    timeout_ms: jint,
+) -> JShortArray<'a> {
+    #[cfg(target_os = "android")]
+    {
+        if let Some(samples) = zalo_media::audio::android_poll_speaker_pcm(timeout_ms.max(5) as u64)
+        {
+            if let Ok(arr) = env.new_short_array(samples.len() as i32) {
+                if env.set_short_array_region(&arr, 0, &samples).is_ok() {
+                    return arr;
+                }
+            }
+        }
+        JShortArray::default()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (env, timeout_ms);
+        JShortArray::default()
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePushCallVideo<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    nal: JByteArray<'a>,
+) {
+    #[cfg(target_os = "android")]
+    {
+        if nal.is_null() {
+            return;
+        }
+        if let Ok(bytes) = env.convert_byte_array(&nal) {
+            zalo_media::video::android_push_video_nal(&bytes);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (env, nal);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePollCallVideo<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    timeout_ms: jint,
+) -> JByteArray<'a> {
+    #[cfg(target_os = "android")]
+    {
+        if let Some((au, is_hevc)) =
+            zalo_app::call_video::android_poll_video_rx(timeout_ms.max(5) as u64)
+        {
+            let mut framed = Vec::with_capacity(1 + au.len());
+            framed.push(if is_hevc { 1 } else { 0 });
+            framed.extend_from_slice(&au);
+            return env
+                .byte_array_from_slice(&framed)
+                .unwrap_or_else(|_| JByteArray::default());
+        }
+        JByteArray::default()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (env, timeout_ms);
+        JByteArray::default()
+    }
 }

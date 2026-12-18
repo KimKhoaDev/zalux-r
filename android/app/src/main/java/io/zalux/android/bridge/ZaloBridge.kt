@@ -106,12 +106,17 @@ object ZaloBridge {
     external fun nativeSyncCancel(): String
     external fun nativeSyncStatus(): String
     external fun nativeFetchPhotoBytes(url: String): ByteArray?
-    external fun nativeCallInvite(peerUid: String, peerName: String, isGroup: Boolean): String
+    external fun nativeCallInvite(peerUid: String, peerName: String, isGroup: Boolean, video: Boolean): String
+    external fun nativeCallSetCamera(on: Boolean, isGroup: Boolean): String
     external fun nativeCallAccept(callId: String, isGroup: Boolean): String
     external fun nativeCallDecline(callId: String, isGroup: Boolean): String
     external fun nativeCallHangup(isGroup: Boolean): String
     external fun nativeCallMute(callId: String, muted: Boolean, isGroup: Boolean)
     external fun nativeCallSpeaker(speakerOff: Boolean, isGroup: Boolean)
+    external fun nativePushCallAudio(pcm: ShortArray)
+    external fun nativePollCallAudio(timeoutMs: Int): ShortArray?
+    external fun nativePushCallVideo(nal: ByteArray)
+    external fun nativePollCallVideo(timeoutMs: Int): ByteArray?
     external fun nativeShrinkMemory()
     external fun nativeCheckpointDb(): String
 }

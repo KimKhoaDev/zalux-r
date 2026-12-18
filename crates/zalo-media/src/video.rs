@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use thiserror::Error;
 
@@ -274,6 +274,37 @@ pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{}",
     }
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_VIDEO_TX: OnceLock<Mutex<Option<SyncSender<Vec<u8>>>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn android_push_video_nal(stream: &[u8]) {
+    if stream.is_empty() {
+        return;
+    }
+    let lock = ANDROID_VIDEO_TX.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(tx) = guard.as_ref() {
+            let mut parser = AnnexBParser::new();
+            for nal in parser.push(stream) {
+                let _ = tx.try_send(nal);
+            }
+            for nal in parser.flush() {
+                let _ = tx.try_send(nal);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn android_clear_video_tx() {
+    if let Some(lock) = ANDROID_VIDEO_TX.get() {
+        if let Ok(mut g) = lock.lock() {
+            *g = None;
+        }
+    }
+}
+
 pub struct VideoCapture {
     /// NAL H264 (có start code).
     pub nals: Receiver<Vec<u8>>,
@@ -283,6 +314,23 @@ pub struct VideoCapture {
 
 impl VideoCapture {
     pub fn start(device: &str, width: u32, height: u32, fps: u32) -> Result<Self, VideoError> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (device, width, height, fps);
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = sync_channel::<Vec<u8>>(32);
+            let lock = ANDROID_VIDEO_TX.get_or_init(|| Mutex::new(None));
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(tx);
+            }
+            return Ok(Self {
+                nals: rx,
+                stop,
+                child: Arc::new(Mutex::new(None)),
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = sync_channel::<Vec<u8>>(60);
         let child = Arc::new(Mutex::new(None));
@@ -362,6 +410,7 @@ impl VideoCapture {
             }
         });
         Ok(Self { nals: rx, stop, child })
+        }
     }
 
     /// Capture H.264 độ trễ thấp riêng cho **cuộc gọi nhóm** (không chạm `VideoCapture::start`
@@ -371,6 +420,23 @@ impl VideoCapture {
     /// khung theo cụm khi camera chạy 10–15 fps, và ép keyframe đều theo **thời gian thực 1.5s**
     /// (`-force_key_frames expr:gte(t,n_forced*1.5)`) giúp điện thoại hồi phục nhanh sau mất gói.
     pub fn start_realtime(device: &str, width: u32, height: u32, fps: u32) -> Result<Self, VideoError> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = (device, width, height, fps);
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx, rx) = sync_channel::<Vec<u8>>(32);
+            let lock = ANDROID_VIDEO_TX.get_or_init(|| Mutex::new(None));
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(tx);
+            }
+            return Ok(Self {
+                nals: rx,
+                stop,
+                child: Arc::new(Mutex::new(None)),
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = sync_channel::<Vec<u8>>(16);
         let child = Arc::new(Mutex::new(None));
@@ -557,16 +623,17 @@ impl VideoCapture {
                     );
                     continue;
                 }
-                if !err_msg.is_empty() {
-                    eprintln!("[zalo-media] ffmpeg camera exited without frames: {err_msg}");
-                }
-                break;
+            if !err_msg.is_empty() {
+                eprintln!("[zalo-media] ffmpeg camera exited without frames: {err_msg}");
+            }
+            break;
             }
             for nal in parser.flush() {
                 let _ = tx.send(nal);
             }
         });
         Ok(Self { nals: rx, stop, child })
+        }
     }
 
     /// Capture màn hình / cửa sổ Linux qua PipeWire fd + node_id do xdg-desktop-portal

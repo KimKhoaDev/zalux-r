@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -52,6 +52,26 @@ pub fn rgba_to_rgb(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
         rgb.push(px[2]);
     }
     Some(rgb)
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_VIDEO_RX: OnceLock<Mutex<Option<Receiver<(Vec<u8>, bool)>>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn android_poll_video_rx(timeout_ms: u64) -> Option<(Vec<u8>, bool)> {
+    let lock = ANDROID_VIDEO_RX.get_or_init(|| Mutex::new(None));
+    let guard = lock.lock().ok()?;
+    let rx = guard.as_ref()?;
+    rx.recv_timeout(Duration::from_millis(timeout_ms.clamp(5, 100))).ok()
+}
+
+#[cfg(target_os = "android")]
+pub fn android_clear_video_rx() {
+    if let Some(lock) = ANDROID_VIDEO_RX.get() {
+        if let Ok(mut g) = lock.lock() {
+            *g = None;
+        }
+    }
 }
 
 pub fn store_live_rgb_frame(slot: &str, width: u32, height: u32, rgb: Vec<u8>) -> u64 {
@@ -575,8 +595,8 @@ fn run_1v1_capture_loop(
     capture: VideoCapture,
     label: &'static str,
 ) {
-        // Tách giải mã preview cục bộ sang luồng riêng (bounded channel = 2) giống cuộc gọi nhóm
-        // để không bao giờ gây trễ hay tắc đường gửi H.264 sang điện thoại.
+        #[cfg(not(target_os = "android"))]
+        let prev_tx: Option<SyncSender<Vec<u8>>> = {
         let (prev_tx, prev_rx) = sync_channel::<Vec<u8>>(2);
         let core_prev = core.clone();
         let stop_prev = stop.clone();
@@ -639,6 +659,10 @@ fn run_1v1_capture_loop(
                 json!({ "call_id": call_id, "slot": "1v1-local", "seq": 0, "width": 0, "height": 0 }),
             );
         });
+        Some(prev_tx)
+        };
+        #[cfg(target_os = "android")]
+        let prev_tx: Option<SyncSender<Vec<u8>>> = None;
 
         let t0 = Instant::now();
         let frame_step_us = 1_000_000u64 / fps.clamp(10, 30) as u64;
@@ -654,7 +678,9 @@ fn run_1v1_capture_loop(
                             break;
                         }
                         let key = au_has_key(&au);
-                        let _ = prev_tx.try_send(au.clone());
+                        if let Some(ref ptx) = prev_tx {
+                            let _ = ptx.try_send(au.clone());
+                        }
                         // Chờ khung hình khoá (IDR + SPS/PPS) đầu tiên giống cuộc gọi nhóm để điện thoại giải mã tức thì.
                         if !key && !key_sent {
                             continue;
@@ -704,8 +730,8 @@ pub fn start_capture_to_with_preview(
                 return;
             }
         };
-        // Tách giải mã preview cục bộ sang luồng riêng (bounded channel = 2) để không bao giờ
-        // chặn hoặc tăng độ trễ trên đường đẩy H.264 sang SFU/điện thoại.
+        #[cfg(not(target_os = "android"))]
+        let prev_tx: Option<SyncSender<Vec<u8>>> = {
         let (prev_tx, prev_rx) = sync_channel::<Vec<u8>>(2);
         let core_prev = core.clone();
         let cid_prev = call_id.clone();
@@ -770,6 +796,10 @@ pub fn start_capture_to_with_preview(
                 json!({ "call_id": cid_prev, "slot": "grp-local", "seq": 0, "width": 0, "height": 0 }),
             );
         });
+        Some(prev_tx)
+        };
+        #[cfg(target_os = "android")]
+        let prev_tx: Option<SyncSender<Vec<u8>>> = None;
 
         let t0 = Instant::now();
         let frame_step_us = 1_000_000u64 / fps.clamp(12, 30) as u64;
@@ -786,7 +816,9 @@ pub fn start_capture_to_with_preview(
                         let cap_us = smooth_capture_us(last_cap_us, raw_us, frame_step_us);
                         last_cap_us = Some(cap_us);
                         let key = au_has_key(&au);
-                        let _ = prev_tx.try_send(au.clone());
+                        if let Some(ref ptx) = prev_tx {
+                            let _ = ptx.try_send(au.clone());
+                        }
                         // Đẩy thẳng lên SFU kèm timestamp chụp đã làm phẳng `cap_us` để nhịp 90 kHz mượt.
                         if let Ok(mut guard) = sink.lock() {
                             if let Some(tx) = guard.as_ref() {
@@ -953,6 +985,18 @@ fn video_pipe_with_id(
     extra: Option<(String, u32)>,
     stop: Arc<AtomicBool>,
 ) -> Option<SyncSender<(Vec<u8>, bool)>> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (core, call_id, extra, stop);
+        let (tx, rx) = sync_channel::<(Vec<u8>, bool)>(24);
+        let lock = ANDROID_VIDEO_RX.get_or_init(|| Mutex::new(None));
+        if let Ok(mut g) = lock.lock() {
+            *g = Some(rx);
+        }
+        return Some(tx);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     // Ưu tiên `LiveVideoDecoder` FFI (`libavcodec` + `libswscale`, 0-frame buffering,
     // an toàn stride 64-byte cho mobile dọc 360x640, tự chuyển H.264 ↔ HEVC).
     if let Ok(initial_dec) = LiveVideoDecoder::new(false) {
@@ -1033,6 +1077,7 @@ fn video_pipe_with_id(
     );
     let max_dim: u32 = if extra.is_some() { 960 } else { 1280 };
     start_ffmpeg_mjpeg_pipe(core, call_id, extra, None, stop, max_dim)
+    }
 }
 
 /// Kiểm tra một Access Unit Annex-B có chứa keyframe kèm parameter sets hợp lệ để khởi động
