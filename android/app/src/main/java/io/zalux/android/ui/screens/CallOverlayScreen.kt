@@ -124,7 +124,7 @@ fun CallOverlayScreen(
 
     // Start 2-way audio engine as soon as call is active/connected and mic permission is held
     val isMediaActive = !call.incoming || call.status.lowercase() == "connected"
-    LaunchedEffect(call.callId, isMediaActive, hasAudioPerm) {
+    LaunchedEffect(call.callId, isMediaActive, hasAudioPerm, call.speakerOff) {
         if (isMediaActive && hasAudioPerm) {
             CallMediaEngine.startAudio(context, !call.speakerOff)
         }

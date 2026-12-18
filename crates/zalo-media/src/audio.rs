@@ -961,7 +961,7 @@ mod android_bridge {
 
     impl CpalCapture {
         pub fn open(_dev_name_hint: &str) -> Option<Self> {
-            let (tx, rx) = sync_channel::<Vec<i16>>(3);
+            let (tx, rx) = sync_channel::<Vec<i16>>(8);
             let lock = MIC_TX.get_or_init(|| Mutex::new(None));
             if let Ok(mut g) = lock.lock() {
                 *g = Some(tx);
@@ -971,7 +971,7 @@ mod android_bridge {
 
         pub fn recv_frame(&self, stop: &AtomicBool, reload: &AtomicBool) -> Option<Vec<i16>> {
             while !stop.load(Ordering::Relaxed) && !reload.load(Ordering::Relaxed) {
-                if let Ok(frame) = self.rx.recv_timeout(Duration::from_millis(10)) {
+                if let Ok(frame) = self.rx.recv_timeout(Duration::from_millis(20)) {
                     return Some(frame);
                 }
             }
@@ -985,7 +985,7 @@ mod android_bridge {
 
     impl CpalPlayback {
         pub fn open(_dev_name_hint: &str) -> Option<Self> {
-            let (tx, rx) = sync_channel::<Vec<i16>>(4);
+            let (tx, rx) = sync_channel::<Vec<i16>>(12);
             let lock = SPK_RX.get_or_init(|| Mutex::new(None));
             if let Ok(mut g) = lock.lock() {
                 *g = Some(rx);

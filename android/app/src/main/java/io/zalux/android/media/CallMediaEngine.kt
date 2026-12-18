@@ -89,7 +89,7 @@ object CallMediaEngine {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(FRAME_SAMPLES * 2 * 2)
+        ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
 
         val rec = runCatching {
             @SuppressLint("MissingPermission")
@@ -98,9 +98,9 @@ object CallMediaEngine {
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minRecBytes,
+                minRecBytes * 2,
             )
-        }.getOrNull()
+        }.onFailure { android.util.Log.e("ZaluxCall", "AudioRecord init failed", it) }.getOrNull()
 
         if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
             audioRecord = rec
@@ -120,10 +120,10 @@ object CallMediaEngine {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(FRAME_SAMPLES * 2 * 2)
+        ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
 
         val track = runCatching {
-            val builder = AudioTrack.Builder()
+            AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -137,13 +137,10 @@ object CallMediaEngine {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build()
                 )
-                .setBufferSizeInBytes(minPlayBytes)
+                .setBufferSizeInBytes(minPlayBytes * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            }
-            builder.build()
-        }.getOrNull()
+                .build()
+        }.onFailure { android.util.Log.e("ZaluxCall", "AudioTrack init failed", it) }.getOrNull()
 
         if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
             audioTrack = track
@@ -180,7 +177,7 @@ object CallMediaEngine {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 runCatching { t.play() }
                 while (audioRunning.get()) {
-                    val pcm = ZaloBridge.nativePollCallAudio(15)
+                    val pcm = ZaloBridge.nativePollCallAudio(25)
                     if (pcm != null && pcm.isNotEmpty()) {
                         t.write(pcm, 0, pcm.size)
                     }
@@ -266,7 +263,15 @@ object CallMediaEngine {
                                 configure(fmt, surface, null, 0)
                                 start()
                             }
-                        }.getOrNull()
+                        }.getOrElse {
+                            runCatching {
+                                MediaCodec.createDecoderByType(mime).apply {
+                                    val fmt = MediaFormat.createVideoFormat(mime, 480, 640)
+                                    configure(fmt, surface, null, 0)
+                                    start()
+                                }
+                            }.onFailure { err -> android.util.Log.e("ZaluxCall", "Decoder init failed", err) }.getOrNull()
+                        }
                         activeHevc = isHevc
                     }
 
@@ -337,87 +342,101 @@ object CallMediaEngine {
             ?: if (front) 270 else 90
         val swapDims = sensorOrientation == 90 || sensorOrientation == 270
         val fpsRanges = chars?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-        val targetFpsRange = fpsRanges
+        val targetFpsRange: Range<Int>? = fpsRanges
             ?.filter { it.upper in 12..20 }
             ?.minByOrNull { it.upper }
-            ?: Range(15, 15)
 
+        // Always pick 16-aligned dimensions (360 is NOT divisible by 16 and fails on many hardware H.264 encoders!)
         val supportedYuv = chars?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.YUV_420_888)
         val chosenSize = if (lowBandwidth) {
             supportedYuv?.firstOrNull { it.width == 320 && it.height == 240 }
-                ?: supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
                 ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
         } else {
-            supportedYuv?.firstOrNull { it.width == 480 && it.height == 360 }
-                ?: supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
-                ?: supportedYuv?.firstOrNull { it.width in 320..640 && it.height in 240..480 }
+            supportedYuv?.firstOrNull { it.width == 640 && it.height == 480 }
+                ?: supportedYuv?.firstOrNull { it.width % 16 == 0 && it.height % 16 == 0 && it.width in 320..640 && it.height in 240..480 }
         }
         val capW = chosenSize?.width ?: if (lowBandwidth) 320 else 640
         val capH = chosenSize?.height ?: if (lowBandwidth) 240 else 480
         val encW = if (swapDims) capH else capW
         val encH = if (swapDims) capW else capH
-        val targetBitrate = if (lowBandwidth) 180_000 else 350_000
+        val targetBitrate = if (lowBandwidth) 180_000 else 400_000
 
         val ht = HandlerThread("zalux-cam2").apply { start() }
         val h = Handler(ht.looper)
         cameraThread = ht
         cameraHandler = h
 
-        val enc = runCatching {
-            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+        fun tryCreateEncoder(w: Int, hPx: Int, colorFmt: Int, withPriority: Boolean): MediaCodec? {
+            var c: MediaCodec? = null
+            return runCatching {
+                c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, hPx).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFmt)
                     setInteger(MediaFormat.KEY_BIT_RATE, targetBitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, 15)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                    setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                    }
+                    if (withPriority) setInteger(MediaFormat.KEY_PRIORITY, 0)
                 }
-                configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
-        }.getOrNull() ?: return
+                c!!.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                c!!
+            }.onFailure { err ->
+                android.util.Log.w("ZaluxCall", "Encoder init failed ${w}x${hPx} fmt=$colorFmt: ${err.message}")
+                runCatching { c?.release() }
+            }.getOrNull()
+        }
 
+        var useSurfaceFallback = false
+        val enc = tryCreateEncoder(encW, encH, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible, true)
+            ?: tryCreateEncoder(encW, encH, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible, false)
+            ?: run {
+                useSurfaceFallback = true
+                tryCreateEncoder(capW, capH, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface, false)
+            }
+            ?: return
+
+        val encSurface: Surface? = if (useSurfaceFallback) enc.createInputSurface() else null
         enc.start()
         videoEncoder = enc
-        encoderInputSurface = null
+        encoderInputSurface = encSurface
         cameraRunning.set(true)
 
-        val reader = ImageReader.newInstance(capW, capH, ImageFormat.YUV_420_888, 2)
-        imageReader = reader
-        var lastFrameNs = 0L
-        val minIntervalNs = 60_000_000L // ~16 fps cap
-        reader.setOnImageAvailableListener({ r ->
-            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                if (!cameraRunning.get()) return@setOnImageAvailableListener
-                val nowNs = System.nanoTime()
-                if (nowNs - lastFrameNs < minIntervalNs) return@setOnImageAvailableListener
-                val codec = videoEncoder ?: return@setOnImageAvailableListener
-                val inIdx = codec.dequeueInputBuffer(0)
-                if (inIdx < 0) return@setOnImageAvailableListener
-                val dstImg = codec.getInputImage(inIdx)
-                if (dstImg == null) {
-                    codec.queueInputBuffer(inIdx, 0, 0, nowNs / 1000L, 0)
-                    return@setOnImageAvailableListener
-                }
-                val ok = runCatching {
-                    rotateYuvImage(img, dstImg, sensorOrientation, mirrorX = front)
-                }.isSuccess
-                val sizeBytes = if (ok) encW * encH * 3 / 2 else 0
-                codec.queueInputBuffer(inIdx, 0, sizeBytes, nowNs / 1000L, 0)
-                if (ok) lastFrameNs = nowNs
-            } catch (_: Throwable) {
-            } finally {
-                img.close()
+        val reader: ImageReader? = if (!useSurfaceFallback) {
+            ImageReader.newInstance(capW, capH, ImageFormat.YUV_420_888, 3).also { r ->
+                imageReader = r
+                var lastFrameNs = 0L
+                val minIntervalNs = 60_000_000L // ~16 fps cap
+                r.setOnImageAvailableListener({ ir ->
+                    val img = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    try {
+                        if (!cameraRunning.get()) return@setOnImageAvailableListener
+                        val nowNs = System.nanoTime()
+                        if (nowNs - lastFrameNs < minIntervalNs) return@setOnImageAvailableListener
+                        val codec = videoEncoder ?: return@setOnImageAvailableListener
+                        val inIdx = codec.dequeueInputBuffer(0)
+                        if (inIdx < 0) return@setOnImageAvailableListener
+                        val dstImg = codec.getInputImage(inIdx)
+                        if (dstImg == null) {
+                            codec.queueInputBuffer(inIdx, 0, 0, nowNs / 1000L, 0)
+                            return@setOnImageAvailableListener
+                        }
+                        val ok = runCatching {
+                            rotateYuvImage(img, dstImg, sensorOrientation, mirrorX = front)
+                        }.onFailure { err ->
+                            android.util.Log.w("ZaluxCall", "rotateYuvImage failed: ${err.message}")
+                        }.isSuccess
+                        val sizeBytes = if (ok) encW * encH * 3 / 2 else 0
+                        codec.queueInputBuffer(inIdx, 0, sizeBytes, nowNs / 1000L, 0)
+                        if (ok) lastFrameNs = nowNs
+                    } catch (_: Throwable) {
+                    } finally {
+                        img.close()
+                    }
+                }, h)
             }
-        }, h)
+        } else {
+            null
+        }
 
         encoderDrainThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
@@ -458,7 +477,8 @@ object CallMediaEngine {
         }
 
         val targets = buildList {
-            add(reader.surface)
+            if (encSurface != null) add(encSurface)
+            if (reader != null) add(reader.surface)
             if (previewSurface != null && previewSurface.isValid) add(previewSurface)
         }
 
@@ -474,7 +494,9 @@ object CallMediaEngine {
                         cameraDevice = camera
                         val reqBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             targets.forEach { addTarget(it) }
-                            set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
+                            if (targetFpsRange != null) {
+                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
+                            }
                         }
                         val sessionCb = object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(session: CameraCaptureSession) {
@@ -555,8 +577,7 @@ object CallMediaEngine {
                 AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
             }
             val target = am.availableCommunicationDevices.firstOrNull { it.type == wantedType }
-            if (target != null) {
-                am.setCommunicationDevice(target)
+            if (target != null && am.setCommunicationDevice(target)) {
                 return
             }
         }
