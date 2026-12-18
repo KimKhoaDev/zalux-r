@@ -112,13 +112,15 @@ impl AppCore {
             format!("tạo thư mục dữ liệu {}: {e}", data_dir.display())
         })?;
         crate::vault::set_android_data_dir(&data_dir);
-        // Siết quyền 0700/0600 cho thư mục dữ liệu, tệp log & xoá tệp cookie dạng rõ tồn đọng từ bản cũ.
+        #[cfg(not(target_os = "android"))]
         crate::vault::harden_data_dir(&data_dir);
-        // Nếu đã có `session.json` kèm `uid`, mở thẳng DB riêng `<data_dir>/accounts/<uid>/zalo-lite.db`
-        // ngay khi khởi động để tuyệt đối không lẫn dữ liệu tài khoản cũ.
         let db = if let Some(uid) = crate::session::peek_session_uid(&data_dir) {
             let d = Db::open_for_account(&data_dir, &uid)?;
-            d.backfill_fts5_background();
+            let d_bg = d.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                d_bg.backfill_fts5_background();
+            });
             d
         } else {
             Db::open(&data_dir)?

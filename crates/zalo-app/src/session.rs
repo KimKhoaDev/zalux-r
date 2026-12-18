@@ -637,6 +637,7 @@ impl AppCore {
         let data_dir = self.data_dir.clone();
         let db = self.db.clone();
         let events = self.events.clone();
+        let prev_uid_bg = prev_uid.clone();
         let loaded = tokio::task::spawn_blocking(move || {
             let mut sess = read_session(&data_dir)?;
             let master_key = crate::vault::load_or_create_master_key();
@@ -657,9 +658,11 @@ impl AppCore {
             if secret.is_empty() || cookies.is_empty() {
                 return None;
             }
-            if let Err(e) = db.switch_account(&data_dir, &sess.uid) {
-                eprintln!("[session] không mở được DB riêng cho phiên: {e}");
-                return None;
+            if prev_uid_bg.as_deref() != Some(sess.uid.as_str()) {
+                if let Err(e) = db.switch_account(&data_dir, &sess.uid) {
+                    eprintln!("[session] không mở được DB riêng cho phiên: {e}");
+                    return None;
+                }
             }
             Some((sess, secret, cookies))
         })

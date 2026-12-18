@@ -111,6 +111,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(
         ZaluxUiState(
             settings = loadSettings(application),
+            me = loadCachedMe(),
             hasNotificationPermission = NotificationHelper.hasNotificationPermission(application),
         )
     )
@@ -216,9 +217,10 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppForegroundChanged(inForeground: Boolean) {
         appInForeground = inForeground
         val app = getApplication<Application>()
-        refreshPermissionAndVaultStatus()
-        if (!inForeground && _state.value.screen == AppScreen.Main) {
-            viewModelScope.launch {
+        if (inForeground) {
+            refreshPermissionAndVaultStatus()
+        } else if (_state.value.screen == AppScreen.Main) {
+            viewModelScope.launch(Dispatchers.IO) {
                 if (VaultStorage.needsAutoMigration(app)) {
                     VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
                     refreshVaultStatus()
@@ -229,22 +231,20 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissionAndVaultStatus() {
         val app = getApplication<Application>()
-        _state.update {
-            it.copy(
-                vaultStatus = VaultStorage.getStatus(app),
-                hasNotificationPermission = NotificationHelper.hasNotificationPermission(app),
-            )
-        }
-        if (_state.value.screen == AppScreen.VaultUnlock &&
-            VaultStorage.hasStoragePermission(app) &&
-            VaultStorage.peekVaultMode() == VaultStorage.MODE_DEVICE_KEY.toInt()
-        ) {
-            unlockVault(null)
-        }
-        if (_state.value.screen == AppScreen.Main && VaultStorage.needsAutoMigration(app)) {
-            viewModelScope.launch {
-                VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
-                refreshVaultStatus()
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) { VaultStorage.getStatus(app) }
+            val hasNotif = NotificationHelper.hasNotificationPermission(app)
+            _state.update {
+                it.copy(
+                    vaultStatus = status,
+                    hasNotificationPermission = hasNotif,
+                )
+            }
+            if (_state.value.screen == AppScreen.VaultUnlock && status.hasPermission) {
+                val mode = withContext(Dispatchers.IO) { VaultStorage.peekVaultMode() }
+                if (mode == VaultStorage.MODE_DEVICE_KEY.toInt()) {
+                    unlockVault(null)
+                }
             }
         }
     }
@@ -254,20 +254,47 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshVaultStatus() {
-        _state.update { it.copy(vaultStatus = VaultStorage.getStatus(getApplication())) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) { VaultStorage.getStatus(app) }
+            _state.update { it.copy(vaultStatus = status) }
+        }
+    }
+
+    private fun loadCachedMe(): MeProfile {
+        return MeProfile(
+            uid = prefs.getString("me_uid", "") ?: "",
+            name = prefs.getString("me_name", "") ?: "",
+            avatar = prefs.getString("me_avatar", "") ?: "",
+            phone = prefs.getString("me_phone", "") ?: "",
+            status = prefs.getString("me_status", "") ?: "",
+        )
+    }
+
+    private fun saveCachedMe(me: MeProfile) {
+        prefs.edit()
+            .putString("me_uid", me.uid)
+            .putString("me_name", me.name)
+            .putString("me_avatar", me.avatar)
+            .putString("me_phone", me.phone)
+            .putString("me_status", me.status)
+            .apply()
     }
 
     private fun boot() {
+        val cachedAvatar = _state.value.me.avatar
+        if (cachedAvatar.isNotBlank()) {
+            viewModelScope.launch { PhotoCache.load(cachedAvatar, 128) }
+        }
         viewModelScope.launch {
             val app = getApplication<Application>()
-            refreshVaultStatus()
-
-            // Fresh reinstall restore path: if internal filesDir is empty, check external encrypted Vault
-            if (!VaultStorage.hasLocalData(app) &&
-                VaultStorage.hasStoragePermission(app) &&
-                VaultStorage.hasExternalVault()
-            ) {
-                val mode = VaultStorage.peekVaultMode()
+            val needsRestore = withContext(Dispatchers.IO) {
+                !VaultStorage.hasLocalData(app) &&
+                    VaultStorage.hasStoragePermission(app) &&
+                    VaultStorage.hasExternalVault()
+            }
+            if (needsRestore) {
+                val mode = withContext(Dispatchers.IO) { VaultStorage.peekVaultMode() }
                 if (mode == VaultStorage.MODE_USER_PASSWORD.toInt()) {
                     _state.update { it.copy(screen = AppScreen.VaultUnlock, vaultUnlockError = null) }
                     return@launch
@@ -325,26 +352,22 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun finishNativeInitAndRestore() {
         val app = getApplication<Application>()
         val dataDir = app.filesDir.absolutePath
-        val initObj = withContext(Dispatchers.IO) {
-            parseObj(ZaloBridge.nativeInit(dataDir, callback))
+        val (initObj, restoreObj) = withContext(Dispatchers.IO) {
+            val init = parseObj(ZaloBridge.nativeInit(dataDir, callback))
+            if (!init.optBoolean("ok", false)) return@withContext init to null
+            init to parseObj(ZaloBridge.nativeRestore())
         }
-        if (!initObj.optBoolean("ok", false)) {
+        if (!initObj.optBoolean("ok", false) || restoreObj == null) {
             _state.update {
                 it.copy(bootError = initObj.optString("error", "Không thể khởi tạo Zalux"))
             }
             return
         }
-        val restoreObj = withContext(Dispatchers.IO) {
-            parseObj(ZaloBridge.nativeRestore())
-        }
         val loggedIn = restoreObj.optBoolean("logged_in", false)
         val uid = restoreObj.optString("uid", "")
         if (loggedIn) {
-            // Auto-migrate local data -> external encrypted Vault on update if missing/outdated
-            if (VaultStorage.needsAutoMigration(app)) {
-                launchAutoMigration()
-            }
             enterMainScreen(uid, autoSync = false)
+            launchAutoMigration()
         } else {
             _state.update { it.copy(screen = AppScreen.Login) }
             startQr()
@@ -354,8 +377,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchAutoMigration() {
         val app = getApplication<Application>()
         viewModelScope.launch {
-            VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
-            refreshVaultStatus()
+            delay(12_000L)
+            val needed = withContext(Dispatchers.IO) { VaultStorage.needsAutoMigration(app) }
+            if (needed) {
+                VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
+                refreshVaultStatus()
+            }
         }
     }
 
@@ -417,11 +444,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         startPeriodicRefresh()
+        viewModelScope.launch { loadLocalThreads() }
+        loadOwnProfile()
+        refreshThreads(silent = _state.value.threads.isNotEmpty())
+        viewModelScope.launch { loadDisplaySeen() }
         viewModelScope.launch {
-            loadLocalThreads()
-            loadOwnProfile()
-            refreshThreads()
-            loadDisplaySeen()
+            delay(3_500L)
             refreshVaultStatus()
             checkForUpdates(manual = false)
         }
@@ -517,7 +545,11 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 ) to true
             }
             if (ok && me != null) {
+                saveCachedMe(me)
                 _state.update { cur -> cur.copy(me = me) }
+                if (me.avatar.isNotBlank()) {
+                    viewModelScope.launch { PhotoCache.load(me.avatar, 128) }
+                }
             }
         }
     }
@@ -539,6 +571,11 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (list.isNotEmpty()) {
             _state.update { it.copy(threads = list, threadsError = null) }
+            list.take(8).forEach { t ->
+                if (t.avatar.isNotBlank()) {
+                    viewModelScope.launch { PhotoCache.load(t.avatar, 96) }
+                }
+            }
         }
     }
 
@@ -1410,6 +1447,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { ZaloBridge.nativeLogout(wipe) }
             PhotoCache.clear()
+            saveCachedMe(MeProfile())
             _state.update {
                 ZaluxUiState(
                     screen = AppScreen.Login,
