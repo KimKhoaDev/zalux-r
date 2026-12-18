@@ -303,7 +303,7 @@ fun ContactsScreen(
         if (loading && friends.isEmpty()) {
             item(key = "friends_loading", contentType = "loading") {
                 Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accent)
+                    ZaluxLoadingLogo(size = if (dp.isWatch) 44.dp else 60.dp)
                 }
             }
         }

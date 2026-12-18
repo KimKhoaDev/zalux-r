@@ -256,7 +256,7 @@ fun ChatScreen(
                 if (state.messagesLoading && state.messages.isEmpty()) {
                     item(key = "loading_msgs", contentType = "loading") {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = colors.accent)
+                            ZaluxLoadingLogo(size = if (dp.isWatch) 44.dp else 60.dp)
                         }
                     }
                 }

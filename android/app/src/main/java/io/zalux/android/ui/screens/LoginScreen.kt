@@ -82,36 +82,18 @@ fun BootingScreen(
             .padding(dp.horizontalPad),
         contentAlignment = Alignment.Center,
     ) {
-        FloatingGlassSurface(
-            backdrop = backdrop,
-            glassEnabled = glassEnabled,
-            shape = RoundedRectangle(28.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(if (dp.isWatch) 20.dp else 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        if (error == null) {
+            ZaluxLoadingLogo(size = if (dp.isWatch) 68.dp else 104.dp)
+        } else {
+            FloatingGlassSurface(
+                backdrop = backdrop,
+                glassEnabled = glassEnabled,
+                shape = RoundedRectangle(28.dp),
             ) {
-                if (error == null) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(34.dp),
-                        color = colors.accent,
-                        strokeWidth = 3.dp,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Zalux",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Đang khôi phục phiên Zalo...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary,
-                        textAlign = TextAlign.Center,
-                    )
-                } else {
+                Column(
+                    modifier = Modifier.padding(if (dp.isWatch) 20.dp else 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
                         text = "Lỗi khởi động",
                         style = MaterialTheme.typography.titleLarge,
@@ -405,10 +387,7 @@ fun LoginScreen(
                             contentScale = ContentScale.Fit,
                         )
                     } else if (qr.loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(32.dp),
-                            color = Color(0xFF0068FF),
-                        )
+                        ZaluxLoadingLogo(size = if (dp.isWatch) 44.dp else 64.dp)
                     }
                 }
 

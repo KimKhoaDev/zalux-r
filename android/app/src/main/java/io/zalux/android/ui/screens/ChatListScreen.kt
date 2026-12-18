@@ -237,7 +237,7 @@ fun ChatListScreen(
         if (loading && filtered.isEmpty()) {
             item(key = "loading", contentType = "loading") {
                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = colors.accent)
+                    ZaluxLoadingLogo(size = if (dp.isWatch) 44.dp else 60.dp)
                 }
             }
         } else if (filtered.isEmpty() && filterQuery.isBlank()) {

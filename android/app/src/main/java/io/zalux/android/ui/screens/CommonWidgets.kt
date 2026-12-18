@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -149,13 +151,40 @@ fun PhotoImage(
                 contentScale = contentScale,
             )
         } else {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = colors.accent,
-            )
+            ZaluxLoadingLogo(size = 28.dp)
         }
     }
+}
+
+@Composable
+fun ZaluxLoadingLogo(
+    size: Dp = 56.dp,
+    modifier: Modifier = Modifier,
+) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "zalux_pulse")
+    val scale by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.04f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 750,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "scale",
+    )
+    Image(
+        painter = androidx.compose.ui.res.painterResource(id = io.zalux.android.R.drawable.zalux_logo),
+        contentDescription = "Zalux",
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentScale = ContentScale.Fit,
+    )
 }
 
 fun formatShortTime(tsMs: Long): String {
