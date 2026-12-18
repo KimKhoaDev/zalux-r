@@ -1,5 +1,6 @@
 //! Opus 16k mono + thu/phát âm thanh đa nền tảng (Linux PulseAudio/PipeWire AEC; Windows WASAPI & macOS CoreAudio qua `cpal`).
 
+#[cfg(not(target_os = "android"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -469,6 +470,10 @@ impl StreamingDownsampler {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+mod cpal_backend {
+    use super::*;
+
 #[allow(dead_code)]
 fn find_cpal_input_device(name: &str) -> Option<cpal::Device> {
     let host = cpal::default_host();
@@ -523,7 +528,7 @@ fn find_cpal_output_device(name: &str) -> Option<cpal::Device> {
 /// `DeviceChanged` tự chuyển route, `RealtimeDenied`): stream vẫn sống và tiếp tục đẩy mẫu,
 /// tuyệt đối không huỷ/mở lại thiết bị (tránh vòng lặp reopen 200ms/khung trên Windows).
 #[allow(dead_code)]
-fn is_non_fatal_cpal_stream_error(err: &cpal::Error) -> bool {
+pub(super) fn is_non_fatal_cpal_stream_error(err: &cpal::Error) -> bool {
     matches!(
         err.kind(),
         cpal::ErrorKind::Xrun
@@ -535,7 +540,7 @@ fn is_non_fatal_cpal_stream_error(err: &cpal::Error) -> bool {
 /// Giới hạn tần suất ghi log lỗi non-fatal từ `cpal`: ghi lần đầu tiên và mỗi 100 lần
 /// để vừa có dấu vết chẩn đoán nếu thiết bị bị bão `Xrun`, vừa không spam `app.log`.
 #[allow(dead_code)]
-fn should_log_non_fatal_cpal_error(counter: &AtomicU64) -> Option<u64> {
+pub(super) fn should_log_non_fatal_cpal_error(counter: &AtomicU64) -> Option<u64> {
     let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
     if n == 1 || n % 100 == 0 {
         Some(n)
@@ -629,7 +634,7 @@ where
 }
 
 #[allow(dead_code)]
-struct CpalCapture {
+pub(super) struct CpalCapture {
     _stream: cpal::Stream,
     rx: Receiver<Vec<i16>>,
     alive: Arc<AtomicBool>,
@@ -727,7 +732,7 @@ impl CpalCapture {
         None
     }
 
-    fn open(dev_name_hint: &str) -> Option<Self> {
+    pub(super) fn open(dev_name_hint: &str) -> Option<Self> {
         if let Some(device) = find_cpal_input_device(dev_name_hint) {
             if let Some(cap) = Self::open_device(&device) {
                 return Some(cap);
@@ -746,7 +751,7 @@ impl CpalCapture {
         None
     }
 
-    fn recv_frame(&self, stop: &AtomicBool, reload: &AtomicBool) -> Option<Vec<i16>> {
+    pub(super) fn recv_frame(&self, stop: &AtomicBool, reload: &AtomicBool) -> Option<Vec<i16>> {
         let wait_started = Instant::now();
         while !stop.load(Ordering::Relaxed)
             && !reload.load(Ordering::Relaxed)
@@ -769,7 +774,7 @@ impl CpalCapture {
 }
 
 #[allow(dead_code)]
-struct CpalPlayback {
+pub(super) struct CpalPlayback {
     _stream: cpal::Stream,
     ring: Arc<Mutex<VecDeque<f32>>>,
     dst_rate: u32,
@@ -860,7 +865,7 @@ impl CpalPlayback {
         None
     }
 
-    fn open(dev_name_hint: &str) -> Option<Self> {
+    pub(super) fn open(dev_name_hint: &str) -> Option<Self> {
         if let Some(device) = find_cpal_output_device(dev_name_hint) {
             if let Some(pb) = Self::open_device(&device) {
                 return Some(pb);
@@ -877,7 +882,7 @@ impl CpalPlayback {
         None
     }
 
-    fn write_pcm_16k(&self, pcm: &[i16]) -> bool {
+    pub(super) fn write_pcm_16k(&self, pcm: &[i16]) -> bool {
         if !self.alive.load(Ordering::Relaxed) {
             return false;
         }
@@ -899,11 +904,44 @@ impl CpalPlayback {
         }
     }
 }
+}
+
+#[cfg(not(target_os = "android"))]
+use cpal_backend::{CpalCapture, CpalPlayback};
+
+#[cfg(target_os = "android")]
+struct CpalCapture;
+
+#[cfg(target_os = "android")]
+impl CpalCapture {
+    fn open(_dev_name_hint: &str) -> Option<Self> {
+        None
+    }
+
+    fn recv_frame(&self, _stop: &AtomicBool, _reload: &AtomicBool) -> Option<Vec<i16>> {
+        None
+    }
+}
+
+#[cfg(target_os = "android")]
+struct CpalPlayback;
+
+#[cfg(target_os = "android")]
+impl CpalPlayback {
+    fn open(_dev_name_hint: &str) -> Option<Self> {
+        None
+    }
+
+    fn write_pcm_16k(&self, _pcm: &[i16]) -> bool {
+        false
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum AudioError {
     #[error("opus: {0}")]
     Opus(#[from] opus::Error),
+    #[cfg(not(target_os = "android"))]
     #[error("cpal: {0}")]
     Cpal(#[from] cpal::Error),
     #[error("không có thiết bị audio")]
@@ -2180,6 +2218,7 @@ pub struct DeviceInfo {
     pub sample_rate: u32,
 }
 
+#[cfg(not(target_os = "android"))]
 fn cfg_info(cfg: &cpal::SupportedStreamConfig, input: bool, name: String) -> DeviceInfo {
     DeviceInfo {
         name,
@@ -2189,6 +2228,7 @@ fn cfg_info(cfg: &cpal::SupportedStreamConfig, input: bool, name: String) -> Dev
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn dev_name(d: &cpal::Device, fallback: &str) -> String {
     d.description()
         .map(|desc| desc.name().to_string())
@@ -2196,6 +2236,7 @@ fn dev_name(d: &cpal::Device, fallback: &str) -> String {
 }
 
 /// Liệt kê đầy đủ thiết bị input/output (ưu tiên thiết bị mặc định lên đầu, khử trùng theo tên).
+#[cfg(not(target_os = "android"))]
 pub fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
     let host = cpal::default_host();
     let mut out = Vec::new();
@@ -2240,6 +2281,11 @@ pub fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
         return Err(AudioError::NoDevice);
     }
     Ok(out)
+}
+
+#[cfg(target_os = "android")]
+pub fn list_devices() -> Result<Vec<DeviceInfo>, AudioError> {
+    Ok(Vec::new())
 }
 
 /// Resample đơn giản (linear) mono f32 giữa 2 sample rate.
@@ -2477,30 +2523,31 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn cpal_non_fatal_stream_errors_do_not_teardown_stream() {
-        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+        assert!(cpal_backend::is_non_fatal_cpal_stream_error(&cpal::Error::from(
             cpal::ErrorKind::Xrun
         )));
-        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+        assert!(cpal_backend::is_non_fatal_cpal_stream_error(&cpal::Error::from(
             cpal::ErrorKind::DeviceChanged
         )));
-        assert!(is_non_fatal_cpal_stream_error(&cpal::Error::from(
+        assert!(cpal_backend::is_non_fatal_cpal_stream_error(&cpal::Error::from(
             cpal::ErrorKind::RealtimeDenied
         )));
-        assert!(!is_non_fatal_cpal_stream_error(&cpal::Error::from(
+        assert!(!cpal_backend::is_non_fatal_cpal_stream_error(&cpal::Error::from(
             cpal::ErrorKind::DeviceNotAvailable
         )));
-        assert!(!is_non_fatal_cpal_stream_error(&cpal::Error::from(
+        assert!(!cpal_backend::is_non_fatal_cpal_stream_error(&cpal::Error::from(
             cpal::ErrorKind::StreamInvalidated
         )));
 
         let cnt = AtomicU64::new(0);
-        assert_eq!(should_log_non_fatal_cpal_error(&cnt), Some(1));
+        assert_eq!(cpal_backend::should_log_non_fatal_cpal_error(&cnt), Some(1));
         for _ in 2..100 {
-            assert_eq!(should_log_non_fatal_cpal_error(&cnt), None);
+            assert_eq!(cpal_backend::should_log_non_fatal_cpal_error(&cnt), None);
         }
-        assert_eq!(should_log_non_fatal_cpal_error(&cnt), Some(100));
-        assert_eq!(should_log_non_fatal_cpal_error(&cnt), None);
+        assert_eq!(cpal_backend::should_log_non_fatal_cpal_error(&cnt), Some(100));
+        assert_eq!(cpal_backend::should_log_non_fatal_cpal_error(&cnt), None);
     }
 }

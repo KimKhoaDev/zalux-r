@@ -52,7 +52,7 @@ impl eframe::App for ZaluxAndroidApp {
                 apply_visuals(ui.ctx(), true, &pal);
                 egui::CentralPanel::default()
                     .frame(egui::Frame::default().fill(pal.bg))
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         ui.centered_and_justified(|ui| {
                             ui.label(
                                 egui::RichText::new(format!("Lỗi khởi tạo Zalux:\n{err}"))

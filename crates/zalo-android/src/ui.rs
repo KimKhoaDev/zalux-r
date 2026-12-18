@@ -24,7 +24,7 @@ pub fn render_app(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProfile,
                     .stroke(Stroke::new(1.0, pal.accent))
                     .inner_margin(Margin::symmetric(10, 6)),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(msg)
@@ -50,7 +50,7 @@ pub fn render_app(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProfile,
 fn render_booting(ui: &mut Ui, dp: &DisplayProfile, pal: &Palette) {
     CentralPanel::default()
         .frame(Frame::default().fill(pal.bg))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
                     ui.spinner();
@@ -73,7 +73,7 @@ fn render_login(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProfile, p
             top: dp.pad_top as i8,
             bottom: dp.pad_bottom as i8,
         }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -173,7 +173,7 @@ fn render_call_overlay(
             top: dp.pad_top as i8,
             bottom: dp.pad_bottom as i8,
         }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(if dp.is_watch { 8.0 } else { 36.0 });
                 let badge = if call.is_group {
@@ -313,7 +313,7 @@ fn render_two_pane(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProfile
                 .stroke(Stroke::new(1.0, pal.border))
                 .inner_margin(Margin::same(8)),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             render_tab_bar(state, ui, dp, pal);
             ui.add_space(6.0);
             match state.active_tab {
@@ -325,7 +325,7 @@ fn render_two_pane(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProfile
 
     CentralPanel::default()
         .frame(Frame::default().fill(pal.bg))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             if state.selected_thread.is_some() {
                 render_chat_view(state, ui, dp, pal, false);
             } else {
@@ -359,7 +359,7 @@ fn render_single_pane(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProf
                         bottom: dp.pad_bottom as i8,
                     }),
             )
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 render_tab_bar(state, ui, dp, pal);
             });
     }
@@ -375,7 +375,7 @@ fn render_single_pane(state: &mut AndroidAppState, ui: &mut Ui, dp: &DisplayProf
                 4
             },
         }))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             if dp.is_watch {
                 render_tab_bar(state, ui, dp, pal);
                 ui.add_space(4.0);
@@ -580,7 +580,7 @@ fn render_chat_view(
                     bottom: 6,
                 }),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if show_back {
                     if ui
@@ -634,7 +634,7 @@ fn render_chat_view(
                     bottom: dp.pad_bottom as i8,
                 }),
         )
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             if let Some(reply) = state.reply_to.clone() {
                 ui.horizontal(|ui| {
                     let snippet: String = reply.text.chars().take(36).collect();
@@ -708,7 +708,7 @@ fn render_chat_view(
             dp.pad_x as i8,
             4,
         )))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             // Selected message action bar
             if let Some(act) = state.action_msg.clone() {
                 card_frame(pal).show(ui, |ui| {
