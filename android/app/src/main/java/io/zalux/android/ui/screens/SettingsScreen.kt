@@ -167,7 +167,7 @@ fun SettingsScreen(
                         ).forEach { (pref, label) ->
                             val active = settings.themePref == pref
                             FastCard(
-                                shape = Capsule,
+                                shape = Capsule(),
                                 surfaceColor = if (active) colors.accent else colors.glassElevated,
                                 borderColor = if (active) colors.accent else colors.glassBorder,
                                 onClick = { onUpdateSettings { it.copy(themePref = pref) } },
@@ -194,7 +194,7 @@ fun SettingsScreen(
                         ).forEach { (pref, label) ->
                             val active = settings.watchModePref == pref
                             FastCard(
-                                shape = Capsule,
+                                shape = Capsule(),
                                 surfaceColor = if (active) colors.accent else colors.glassElevated,
                                 borderColor = if (active) colors.accent else colors.glassBorder,
                                 onClick = { onUpdateSettings { it.copy(watchModePref = pref) } },
@@ -221,7 +221,7 @@ fun SettingsScreen(
                         ).forEach { (pref, label) ->
                             val active = settings.roundInsetPref == pref
                             FastCard(
-                                shape = Capsule,
+                                shape = Capsule(),
                                 surfaceColor = if (active) colors.accent else colors.glassElevated,
                                 borderColor = if (active) colors.accent else colors.glassBorder,
                                 onClick = { onUpdateSettings { it.copy(roundInsetPref = pref) } },

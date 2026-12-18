@@ -124,7 +124,7 @@ fun ZaluxRootScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(Capsule)
+                            .clip(Capsule())
                             .background(colors.glassElevated)
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                     ) {
@@ -330,7 +330,7 @@ private fun HomeTabsStage(
             FloatingGlassSurface(
                 backdrop = backdrop,
                 glassEnabled = glassEnabled,
-                shape = Capsule,
+                shape = Capsule(),
                 blurRadius = 12.dp,
                 refractionHeight = 10.dp,
                 refractionAmount = 16.dp,
@@ -361,7 +361,7 @@ private fun HomeTabsStage(
                     if (totalUnread > 0 && state.activeTab == MainTab.Chats) {
                         Box(
                             modifier = Modifier
-                                .clip(Capsule)
+                                .clip(Capsule())
                                 .background(colors.unreadBadge)
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
@@ -476,7 +476,7 @@ private fun ToastBanner(
         FloatingGlassSurface(
             backdrop = backdrop,
             glassEnabled = glassEnabled,
-            shape = Capsule,
+            shape = Capsule(),
         ) {
             Text(
                 text = toast,

@@ -31,7 +31,7 @@ fun RowScope.LiquidBottomTab(
     val scale = LocalLiquidBottomTabScale.current
     Column(
         modifier
-            .clip(Capsule)
+            .clip(Capsule())
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

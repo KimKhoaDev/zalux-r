@@ -64,9 +64,9 @@ fun LiquidButton(
     if (!liveGlass) {
         Row(
             modifier = modifier
-                .clip(Capsule)
+                .clip(Capsule())
                 .background(resolvedSurface)
-                .border(0.75.dp, Color.White.copy(alpha = if (isDarkTheme) 0.18f else 0.72f), Capsule)
+                .border(0.75.dp, Color.White.copy(alpha = if (isDarkTheme) 0.18f else 0.72f), Capsule())
                 .clickable(onClick = onClick)
                 .height(height)
                 .padding(horizontal = horizontalPadding),
@@ -84,7 +84,7 @@ fun LiquidButton(
         modifier
             .drawBackdrop(
                 backdrop = backdrop,
-                shape = { Capsule },
+                shape = { Capsule() },
                 effects = {
                     vibrancy()
                     blur(2f.dp.toPx())

@@ -41,7 +41,7 @@ internal suspend fun PointerInputScope.inspectDragGestures(
                 false
             }
             if (completed) {
-                onDragEnd(lastChange)
+                onDragEnd(drag)
             } else {
                 onDragCancel()
             }

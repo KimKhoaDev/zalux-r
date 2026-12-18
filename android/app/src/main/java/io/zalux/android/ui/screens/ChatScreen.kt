@@ -174,7 +174,7 @@ fun ChatScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             FastCard(
-                                shape = Capsule,
+                                shape = Capsule(),
                                 onClick = { if (!state.loadingOlder) vm.loadOlderMessages() },
                             ) {
                                 Text(
@@ -216,7 +216,7 @@ fun ChatScreen(
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            FastCard(shape = Capsule) {
+                            FastCard(shape = Capsule()) {
                                 Text(
                                     text = formatDayDivider(msg.ts),
                                     style = MaterialTheme.typography.labelSmall,
@@ -262,7 +262,7 @@ fun ChatScreen(
                 FloatingGlassSurface(
                     backdrop = backdrop,
                     glassEnabled = glassEnabled,
-                    shape = Capsule,
+                    shape = Capsule(),
                     blurRadius = 12.dp,
                     refractionHeight = 10.dp,
                     refractionAmount = 16.dp,
@@ -283,7 +283,7 @@ fun ChatScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(Capsule)
+                                .clip(Capsule())
                                 .clickable {
                                     if (thread.group) vm.openGroupInfo(thread.id)
                                     else if (!thread.cloud) vm.openUserProfile(thread.id)
@@ -429,7 +429,7 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.width(3.dp).height(26.dp).background(colors.accent, Capsule))
+                            Box(Modifier.width(3.dp).height(26.dp).background(colors.accent, Capsule()))
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -456,7 +456,7 @@ fun ChatScreen(
                 FloatingGlassSurface(
                     backdrop = backdrop,
                     glassEnabled = glassEnabled,
-                    shape = Capsule,
+                    shape = Capsule(),
                     blurRadius = 12.dp,
                     refractionHeight = 10.dp,
                     refractionAmount = 18.dp,
@@ -637,7 +637,7 @@ private fun MessageItemView(
             modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
-            FastCard(shape = Capsule) {
+            FastCard(shape = Capsule()) {
                 Text(
                     text = msg.text.ifBlank { "[Thông báo]" },
                     style = MaterialTheme.typography.labelSmall,
@@ -656,7 +656,7 @@ private fun MessageItemView(
                 .padding(top = 3.dp, bottom = if (groupedWithNext) 2.dp else 7.dp),
             contentAlignment = if (msg.fromMe) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            FastCard(shape = Capsule) {
+            FastCard(shape = Capsule()) {
                 Text(
                     text = "Tin nhắn đã được thu hồi",
                     style = MaterialTheme.typography.bodySmall,
@@ -811,7 +811,7 @@ private fun MessageItemView(
 
                         "voice" -> Row(
                             modifier = Modifier
-                                .clip(Capsule)
+                                .clip(Capsule())
                                 .background(Color.Black.copy(alpha = 0.14f))
                                 .clickable(onClick = onToggleVoice)
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -984,7 +984,7 @@ private fun ReactionRow(msg: MessageItem) {
         msg.reactions.take(5).forEach { r ->
             Box(
                 modifier = Modifier
-                    .clip(Capsule)
+                    .clip(Capsule())
                     .background(colors.glassElevated)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
@@ -1082,7 +1082,7 @@ private fun RichCardContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(Capsule)
+                    .clip(Capsule())
                     .background(Color.Black.copy(alpha = 0.16f))
                     .clickable { if (btn.url.isNotBlank()) onOpenUrl(btn.url) }
                     .padding(vertical = 7.dp, horizontal = 10.dp),
@@ -1210,12 +1210,12 @@ private fun ForwardMessageDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    FastCard(shape = Capsule, onClick = onDismiss) {
+                    FastCard(shape = Capsule(), onClick = onDismiss) {
                         Text("Huỷ", color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                     }
                     Spacer(Modifier.width(8.dp))
                     FastCard(
-                        shape = Capsule,
+                        shape = Capsule(),
                         surfaceColor = colors.accent,
                         onClick = { onConfirm(selected.toList()) },
                     ) {
@@ -1308,12 +1308,12 @@ private fun CreatePollDialog(
                     Text("Bình chọn ẩn danh", color = colors.textPrimary, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    FastCard(shape = Capsule, onClick = onDismiss) {
+                    FastCard(shape = Capsule(), onClick = onDismiss) {
                         Text("Huỷ", color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                     }
                     Spacer(Modifier.width(8.dp))
                     FastCard(
-                        shape = Capsule,
+                        shape = Capsule(),
                         surfaceColor = colors.accent,
                         onClick = { onCreate(question, listOf(opt1, opt2, opt3), multi, anon) },
                     ) {
@@ -1419,14 +1419,14 @@ fun UserProfileDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FastCard(shape = Capsule, surfaceColor = colors.accent, onClick = onChat) {
+                    FastCard(shape = Capsule(), surfaceColor = colors.accent, onClick = onChat) {
                         Text("Nhắn tin", color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontWeight = FontWeight.SemiBold)
                     }
-                    FastCard(shape = Capsule, onClick = onCall) {
+                    FastCard(shape = Capsule(), onClick = onCall) {
                         Text("Gọi", color = colors.textPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
                     }
                     if (!prof.isFriend) {
-                        FastCard(shape = Capsule, onClick = onAddFriend) {
+                        FastCard(shape = Capsule(), onClick = onAddFriend) {
                             Text("Kết bạn", color = colors.accent, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
                         }
                     }

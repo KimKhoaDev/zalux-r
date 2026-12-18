@@ -101,7 +101,7 @@ fun ContactsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FastCard(
-                        shape = Capsule,
+                        shape = Capsule(),
                         modifier = Modifier.weight(1f).height(40.dp),
                     ) {
                         Row(
@@ -185,7 +185,7 @@ fun ContactsScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .background(colors.bgBottom.copy(alpha = 0.45f), Capsule)
+                                        .background(colors.bgBottom.copy(alpha = 0.45f), Capsule())
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     if (phoneInput.isEmpty()) {
@@ -201,7 +201,7 @@ fun ContactsScreen(
                                     )
                                 }
                                 FastCard(
-                                    shape = Capsule,
+                                    shape = Capsule(),
                                     surfaceColor = colors.accent,
                                     borderColor = colors.accent,
                                     onClick = { onLookupPhone(phoneInput) },
@@ -232,7 +232,7 @@ fun ContactsScreen(
                                         }
                                     }
                                     FastCard(
-                                        shape = Capsule,
+                                        shape = Capsule(),
                                         surfaceColor = colors.accent,
                                         onClick = { onSendFriendRequest(prof.uid) },
                                     ) {

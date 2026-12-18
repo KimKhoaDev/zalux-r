@@ -85,9 +85,9 @@ fun LiquidBottomTabs(
         // Lightweight high-FPS fallback for Android 7–11 or when user toggles glass off
         BoxWithConstraints(
             modifier = modifier
-                .clip(Capsule)
+                .clip(Capsule())
                 .background(containerColor)
-                .border(0.75.dp, Color.White.copy(alpha = if (isDarkTheme) 0.16f else 0.72f), Capsule)
+                .border(0.75.dp, Color.White.copy(alpha = if (isDarkTheme) 0.16f else 0.72f), Capsule())
                 .height(height)
                 .fillMaxWidth()
                 .padding(4.dp),
@@ -105,7 +105,7 @@ fun LiquidBottomTabs(
                         translationX = (tabWidth * pillOffset.value).toPx()
                     }
                     .size(tabWidth, height - 8.dp)
-                    .clip(Capsule)
+                    .clip(Capsule())
                     .background(
                         if (isDarkTheme) Color.White.copy(alpha = 0.12f)
                         else Color.Black.copy(alpha = 0.08f)
@@ -200,7 +200,7 @@ fun LiquidBottomTabs(
                 }
                 .drawBackdrop(
                     backdrop = backdrop,
-                    shape = { Capsule },
+                    shape = { Capsule() },
                     effects = {
                         vibrancy()
                         blur(10f.dp.toPx())
@@ -236,7 +236,7 @@ fun LiquidBottomTabs(
                     .layerBackdrop(layerBackdrop)
                     .drawBackdrop(
                         backdrop = backdrop,
-                        shape = { Capsule },
+                        shape = { Capsule() },
                         highlight = {
                             val progress = dampedDragAnimation.pressProgress
                             Highlight.Default.copy(alpha = progress)
@@ -269,7 +269,7 @@ fun LiquidBottomTabs(
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
                     backdrop = rememberCombinedBackdrop(backdrop, layerBackdrop),
-                    shape = { Capsule },
+                    shape = { Capsule() },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
                         Highlight.Default.copy(alpha = progress)

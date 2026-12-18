@@ -72,7 +72,7 @@ fun LiquidToggle(
         }
         Box(
             modifier = modifier
-                .clip(Capsule)
+                .clip(Capsule())
                 .background(trackColor)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -88,7 +88,7 @@ fun LiquidToggle(
                 modifier = Modifier
                     .offset { IntOffset((thumbOffset.value * 28.dp.toPx()).roundToInt(), 0) }
                     .size(22.dp)
-                    .clip(Capsule)
+                    .clip(Capsule())
                     .background(Color.White)
             )
         }
@@ -139,7 +139,7 @@ fun LiquidToggle(
         Box(
             Modifier
                 .layerBackdrop(trackBackdrop)
-                .clip(Capsule)
+                .clip(Capsule())
                 .drawBehind {
                     val fraction = dampedDragAnimation.value
                     drawRect(androidx.compose.ui.graphics.lerp(trackOffColor, accentColor, fraction))
@@ -165,7 +165,7 @@ fun LiquidToggle(
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
                     backdrop = rememberCombinedBackdrop(backdrop, trackBackdrop),
-                    shape = { Capsule },
+                    shape = { Capsule() },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
                         Highlight.Ambient.copy(

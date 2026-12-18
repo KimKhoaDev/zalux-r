@@ -123,7 +123,7 @@ fun ChatListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FastCard(
-                            shape = Capsule,
+                            shape = Capsule(),
                             modifier = Modifier.weight(1f).height(40.dp),
                         ) {
                             Row(
@@ -196,7 +196,7 @@ fun ChatListScreen(
                         tabs.forEach { (tab, label) ->
                             val active = filterTab == tab
                             FastCard(
-                                shape = Capsule,
+                                shape = Capsule(),
                                 surfaceColor = if (active) colors.accent else colors.glassSurface,
                                 borderColor = if (active) colors.accent else colors.glassBorder,
                                 onClick = { onFilterTabChange(tab) },
@@ -220,7 +220,7 @@ fun ChatListScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     FastCard(
-                        shape = Capsule,
+                        shape = Capsule(),
                         onClick = { searchExpanded = true },
                         modifier = Modifier.weight(1f).height(34.dp),
                     ) {
@@ -235,7 +235,7 @@ fun ChatListScreen(
                         }
                     }
                     FastCard(
-                        shape = Capsule,
+                        shape = Capsule(),
                         onClick = onRefresh,
                         modifier = Modifier.size(34.dp),
                     ) {
@@ -266,7 +266,7 @@ fun ChatListScreen(
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
                             progress = { (sync.percent.coerceIn(0, 100) / 100f) },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(Capsule),
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(Capsule()),
                             color = colors.accent,
                         )
                     }
@@ -294,7 +294,7 @@ fun ChatListScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         FastCard(
-                            shape = Capsule,
+                            shape = Capsule(),
                             surfaceColor = colors.accent,
                             borderColor = colors.accent,
                             onClick = onStartSync,

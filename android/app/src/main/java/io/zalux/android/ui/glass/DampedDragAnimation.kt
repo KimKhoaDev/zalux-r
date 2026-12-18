@@ -4,7 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -53,14 +53,7 @@ class DampedDragAnimation(
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
 
-    var isRunning: Boolean by mutableFloatStateOf(0f).let { state ->
-        object {
-            operator fun getValue(thisRef: Any?, property: Any?) = state.floatValue > 0.5f
-            operator fun setValue(thisRef: Any?, property: Any?, v: Boolean) {
-                state.floatValue = if (v) 1f else 0f
-            }
-        }
-    }
+    var isRunning: Boolean by mutableStateOf(false)
 
     val modifier: Modifier = Modifier.pointerInput(Unit) {
         inspectDragGestures(
