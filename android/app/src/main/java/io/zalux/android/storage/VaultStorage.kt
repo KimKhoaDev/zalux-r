@@ -249,6 +249,11 @@ object VaultStorage {
                     if (!dest.path.startsWith(canonicalRoot.path + File.separator)) {
                         error("Đường dẫn Vault không hợp lệ: $name")
                     }
+                    if (name.endsWith(".db")) {
+                        listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                            runCatching { File(dest.path + suffix).delete() }
+                        }
+                    }
                     dest.parentFile?.mkdirs()
                     FileOutputStream(dest).use { fos ->
                         zis.copyTo(fos)
@@ -304,7 +309,7 @@ object VaultStorage {
             if (accounts.isDirectory) {
                 accounts.walkTopDown().forEach { f ->
                     if (!f.isFile) return@forEach
-                    if (f.name.endsWith("-shm") || f.name.endsWith(".tmp")) return@forEach
+                    if (f.name.endsWith("-wal") || f.name.endsWith("-shm") || f.name.endsWith("-journal") || f.name.endsWith(".tmp") || f.name.endsWith(".bak")) return@forEach
                     val rel = f.relativeTo(filesDir).path.replace(File.separatorChar, '/')
                     addZipFile(zos, f, rel)
                 }

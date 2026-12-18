@@ -587,7 +587,8 @@ fn open_connection_at_with_timeout(
             match conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)) {
                 Ok(_) => {}
                 Err(rusqlite::Error::SqliteFailure(err, _))
-                    if err.code == rusqlite::ErrorCode::NotADatabase =>
+                    if err.code == rusqlite::ErrorCode::NotADatabase
+                        || err.code == rusqlite::ErrorCode::DatabaseCorrupt =>
                 {
                     drop(conn);
                     let locked_bak = PathBuf::from(format!(
