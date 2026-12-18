@@ -75,7 +75,6 @@ jobs:
             build --release -p zalo-android
 
       - name: Restore cached CI signing keystore
-        if: ${{ secrets.ZALUX_KEYSTORE_BASE64 == '' }}
         uses: actions/cache@v4
         with:
           path: ~/.android/zalux-release.keystore
