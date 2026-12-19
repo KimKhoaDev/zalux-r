@@ -1090,6 +1090,7 @@ pub fn format_message_value(v: &Value) -> Value {
     let mut photo_hd_url = String::new();
     let mut file_name = String::new();
     let mut file_size: i64 = 0;
+    let mut file_url = String::new();
     let mut sticker_url = String::new();
     let mut voice_url = String::new();
     let mut voice_duration_ms: i64 = 0;
@@ -1183,6 +1184,16 @@ pub fn format_message_value(v: &Value) -> Value {
             .and_then(|p| p.get("fileSize").or_else(|| p.get("totalSize")))
             .and_then(|x| x.as_i64())
             .unwrap_or(0);
+        file_url = [
+            pick_http(Some(&content_json), "href"),
+            pick_http(Some(&content_json), "url"),
+            pick_http(params_obj.as_ref(), "href"),
+            pick_http(params_obj.as_ref(), "fileUrl"),
+            pick_http(params_obj.as_ref(), "url"),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
         kind = "file";
     } else if matches!(msg_type.as_str(), "chat.voice" | "chat.voice.msg") {
         voice_url = [
@@ -1430,6 +1441,7 @@ pub fn format_message_value(v: &Value) -> Value {
         "rich": rich_val,
         "file_name": file_name,
         "file_size": file_size,
+        "file_url": file_url,
         "quote": quote,
         "reactions": reactions,
         "poll": poll,

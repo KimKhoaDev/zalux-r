@@ -221,6 +221,8 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             refreshPermissionAndVaultStatus()
         } else if (_state.value.screen == AppScreen.Main) {
             viewModelScope.launch(Dispatchers.IO) {
+                PhotoCache.trimToHalf()
+                runCatching { ZaloBridge.nativeShrinkMemory() }
                 if (VaultStorage.needsAutoMigration(app)) {
                     VaultStorage.exportVault(app, sessionVaultPassword, checkpointFirst = true)
                     refreshVaultStatus()
@@ -927,6 +929,72 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = PhotoCache.saveToGallery(getApplication(), url)
             showToast(res.getOrElse { "Lỗi lưu ảnh: ${it.message}" })
+        }
+    }
+
+    fun downloadAndOpenFile(url: String, rawFileName: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) {
+            showToast("Không tìm thấy đường dẫn tải tệp")
+            return
+        }
+        val app = getApplication<Application>()
+        val safeName = rawFileName.ifBlank { "file_${System.currentTimeMillis()}" }
+            .replace(Regex("""[/\\:*?"<>|]"""), "_")
+        showToast("Đang tải $safeName...")
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(app.cacheDir, "zalux_downloads").apply { mkdirs() }
+                    val target = File(dir, safeName)
+                    if (!target.isFile || target.length() == 0L) {
+                        val tmp = File(dir, "$safeName.tmp")
+                        val conn = (java.net.URL(cleanUrl).openConnection() as java.net.HttpURLConnection).apply {
+                            instanceFollowRedirects = true
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            setRequestProperty("User-Agent", "Zalux-Android")
+                        }
+                        try {
+                            val code = conn.responseCode
+                            if (code !in 200..299) error("HTTP $code")
+                            conn.inputStream.use { input ->
+                                tmp.outputStream().use { output ->
+                                    input.copyTo(output, bufferSize = 64 * 1024)
+                                }
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                        if (target.exists()) target.delete()
+                        check(tmp.renameTo(target)) { "Không lưu được tệp" }
+                    }
+                    target
+                }
+            }
+            res.onSuccess { file ->
+                val ext = file.extension.lowercase()
+                val mime = android.webkit.MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(ext) ?: "*/*"
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    app,
+                    "${app.packageName}.fileprovider",
+                    file,
+                )
+                val openIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                val opened = runCatching { app.startActivity(openIntent) }.isSuccess
+                if (!opened) {
+                    showToast("Đã tải tệp: ${file.name} (không có app để mở)")
+                }
+            }.onFailure { err ->
+                showToast("Lỗi tải tệp: ${err.message ?: ""}")
+            }
         }
     }
 

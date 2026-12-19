@@ -123,7 +123,7 @@ object ZaloBridge {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 object PhotoCache {
-    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 6L).toInt().coerceIn(12 * 1024, 64 * 1024)
+    private val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 10L).toInt().coerceIn(6 * 1024, 24 * 1024)
     private val cache = object : LruCache<String, ImageBitmap>(maxKb) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
@@ -279,6 +279,14 @@ object PhotoCache {
             out[i * 2 + 1] = HEX[v and 0x0F]
         }
         return String(out)
+    }
+
+    fun trimToHalf() {
+        cache.trimToSize(cache.maxSize() / 2)
+    }
+
+    fun evictMemory() {
+        cache.evictAll()
     }
 
     fun clear() {

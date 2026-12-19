@@ -51,6 +51,17 @@ class MainActivity : ComponentActivity() {
         vm.onAppForegroundChanged(false)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            io.zalux.android.bridge.PhotoCache.evictMemory()
+            io.zalux.android.bridge.ZaloBridge.nativeShrinkMemory()
+        } else if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            io.zalux.android.bridge.PhotoCache.trimToHalf()
+            io.zalux.android.bridge.ZaloBridge.nativeShrinkMemory()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

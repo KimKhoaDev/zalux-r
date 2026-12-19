@@ -22,7 +22,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -350,6 +355,7 @@ fun ChatScreen(
                         onOpenUrl = { url ->
                             runCatching { uriHandler.openUri(url) }
                         },
+                        onOpenFile = { url, name -> vm.downloadAndOpenFile(url, name) },
                         onOpenProfile = { uid -> vm.openUserProfile(uid) },
                     )
                 }
@@ -905,6 +911,7 @@ private fun MessageItemView(
     onVotePoll: (Long, Long) -> Unit,
     onToggleVoice: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenFile: (String, String) -> Unit,
     onOpenProfile: (String) -> Unit,
 ) {
     val colors = LocalZaluxColors.current
@@ -1203,6 +1210,10 @@ private fun MessageItemView(
                                 modifier = Modifier
                                     .clip(RoundedRectangle(12.dp))
                                     .background(Color.Black.copy(alpha = 0.12f))
+                                    .clickable {
+                                        val url = msg.fileUrl.ifBlank { msg.linkUrl }
+                                        onOpenFile(url, msg.fileName.ifBlank { "tep_dinh_kem" })
+                                    }
                                     .padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1213,13 +1224,20 @@ private fun MessageItemView(
                                     modifier = Modifier.size(22.dp),
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Column {
+                                Column(Modifier.weight(1f, fill = false)) {
                                     Text(msg.fileName.ifBlank { "Tệp đính kèm" }, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                                     val sz = formatBytes(msg.fileSize)
                                     if (sz.isNotEmpty()) {
                                         Text(sz, color = subColor, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = "Tải & mở",
+                                    tint = textColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
@@ -1760,6 +1778,8 @@ private fun PhotoLightboxOverlay(
     onSave: () -> Unit,
     onClose: () -> Unit,
 ) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1767,15 +1787,51 @@ private fun PhotoLightboxOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onClose),
+                .background(Color.Black.copy(alpha = 0.94f))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { if (scale <= 1.05f) onClose() },
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = newScale
+                        if (newScale > 1.01f) {
+                            val maxX = size.width * (newScale - 1f) / 2f
+                            val maxY = size.height * (newScale - 1f) / 2f
+                            offset = Offset(
+                                x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                            )
+                        } else {
+                            offset = Offset.Zero
+                        }
+                    }
+                },
         ) {
             PhotoImage(
                 url = url,
                 contentDescription = "Ảnh phóng to",
                 maxDimPx = 1440,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
             )
             Row(
                 modifier = Modifier

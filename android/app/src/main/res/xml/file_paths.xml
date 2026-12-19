@@ -3,4 +3,7 @@
     <cache-path
         name="zalux_updates"
         path="zalux_updates/" />
+    <cache-path
+        name="zalux_downloads"
+        path="zalux_downloads/" />
 </paths>
