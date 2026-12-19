@@ -209,6 +209,35 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "classic_toggle") {
+                FastCard(shape = RoundedRectangle(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Chế độ cũ (tối giản)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = if (settings.classicMode) "Đang bật — nhấn để dùng đầy đủ tính năng" else "Ẩn các tính năng mở rộng cho gọn nhẹ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        FastSwitch(
+                            checked = settings.classicMode,
+                            onCheckedChange = { on -> onUpdateSettings { it.copy(classicMode = on) } },
+                        )
+                    }
+                }
+            }
+
             item(key = "logout_card") {
                 SettingsActionChip(
                     icon = Icons.Rounded.Logout,

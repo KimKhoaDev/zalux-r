@@ -627,7 +627,7 @@ fun ChatScreen(
                     }
                 }
 
-                if (dp.isWatch && state.settings.showQuickReplies && !isRecordingVoice) {
+                if (dp.isWatch && !state.settings.classicMode && state.settings.showQuickReplies && !isRecordingVoice) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -793,7 +793,7 @@ fun ChatScreen(
                                 )
                             }
 
-                            if (!dp.isWatch && state.settings.showEmojiButton) {
+                            if (!dp.isWatch && !state.settings.classicMode && state.settings.showEmojiButton) {
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)

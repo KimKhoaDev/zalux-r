@@ -182,6 +182,10 @@ fun ZaluxRootScreen(
                             onToggleSpeaker = { vm.callToggleSpeaker() },
                             onToggleCamera = { vm.callToggleCamera() },
                             onSwitchCamera = { vm.callSwitchCamera() },
+                            showScreenShare = !state.settings.classicMode,
+                            onDeclineWithReply = if (state.settings.classicMode) null else { reply ->
+                                vm.callDeclineWithReply(call.peerId, reply)
+                            },
                         )
                     },
                 )

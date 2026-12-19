@@ -2,6 +2,11 @@ package io.zalux.android.media
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -68,6 +73,11 @@ object CallMediaEngine {
     private var videoEncoder: MediaCodec? = null
     private var encoderInputSurface: Surface? = null
     private var imageReader: ImageReader? = null
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var screenShareEncoder: MediaCodec? = null
+    private var screenShareDrainThread: Thread? = null
+    private val screenShareRunning = AtomicBoolean(false)
     private var lastCameraFront: Boolean = true
     private var lastLowBandwidth: Boolean = false
     private var tmpSrcPlane: ByteArray = ByteArray(0)
@@ -563,7 +573,112 @@ object CallMediaEngine {
     }
 
     @Synchronized
+    fun startScreenShare(context: Context, resultCode: Int, data: Intent): Boolean {
+        stopScreenShare(context)
+        stopCamera()
+        ScreenShareService.start(context)
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            ?: return false
+        val proj = runCatching { mgr.getMediaProjection(resultCode, data) }.getOrNull() ?: return false
+        val dm = context.resources.displayMetrics
+        val w = 720
+        val h = ((dm.heightPixels.toFloat() / dm.widthPixels.coerceAtLeast(1)) * w)
+            .toInt()
+            .coerceIn(720, 1280)
+            .let { it - (it % 16) }
+        val dpi = dm.densityDpi
+
+        val enc = runCatching {
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 600_000)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, 15)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                }
+                configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+        }.onFailure {
+            runCatching { proj.stop() }
+            ScreenShareService.stop(context)
+        }.getOrNull() ?: return false
+
+        val surface = enc.createInputSurface()
+        enc.start()
+        mediaProjection = proj
+        screenShareEncoder = enc
+        screenShareRunning.set(true)
+
+        virtualDisplay = runCatching {
+            proj.createVirtualDisplay(
+                "ZaluxScreenShare",
+                w,
+                h,
+                dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                surface,
+                null,
+                null,
+            )
+        }.getOrNull()
+
+        screenShareDrainThread = Thread {
+            val info = MediaCodec.BufferInfo()
+            var configNal: ByteArray? = null
+            try {
+                while (screenShareRunning.get()) {
+                    val outIdx = enc.dequeueOutputBuffer(info, 10_000)
+                    if (outIdx >= 0) {
+                        val buf = enc.getOutputBuffer(outIdx)
+                        if (buf != null && info.size > 0) {
+                            buf.position(info.offset)
+                            buf.limit(info.offset + info.size)
+                            val chunk = ByteArray(info.size)
+                            buf.get(chunk)
+                            val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                            if (isConfig) {
+                                configNal = chunk
+                            } else if (isKey && configNal != null) {
+                                val combined = ByteArray(configNal!!.size + chunk.size)
+                                System.arraycopy(configNal!!, 0, combined, 0, configNal!!.size)
+                                System.arraycopy(chunk, 0, combined, configNal!!.size, chunk.size)
+                                ZaloBridge.nativePushCallVideo(combined)
+                            } else {
+                                ZaloBridge.nativePushCallVideo(chunk)
+                            }
+                        }
+                        enc.releaseOutputBuffer(outIdx, false)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }.apply {
+            isDaemon = true
+            name = "zalux-screen-tx"
+            start()
+        }
+        return true
+    }
+
+    @Synchronized
+    fun stopScreenShare(context: Context) {
+        screenShareRunning.set(false)
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        screenShareDrainThread?.join(200)
+        screenShareDrainThread = null
+        runCatching { screenShareEncoder?.stop() }
+        runCatching { screenShareEncoder?.release() }
+        screenShareEncoder = null
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        ScreenShareService.stop(context)
+    }
+
+    @Synchronized
     fun stopAll(context: Context) {
+        stopScreenShare(context)
         stopCamera()
         stopDecoder()
         stopAudio(context)

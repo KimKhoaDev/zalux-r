@@ -293,6 +293,7 @@ data class UiSettings(
     val liquidGlassEnabled: Boolean = true,
     val messageFontScale: Float = 1.0f,
     val sendOnEnter: Boolean = true,
+    val classicMode: Boolean = false,
     val showEmojiButton: Boolean = true,
     val showQuickReplies: Boolean = true,
     val showLinkHighlight: Boolean = true,

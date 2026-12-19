@@ -1,7 +1,10 @@
 package io.zalux.android.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -82,6 +85,8 @@ fun CallOverlayScreen(
     onToggleSpeaker: () -> Unit,
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
+    showScreenShare: Boolean = true,
+    onDeclineWithReply: ((String) -> Unit)? = null,
 ) {
     val colors = LocalZaluxColors.current
     val context = LocalContext.current
@@ -127,6 +132,15 @@ fun CallOverlayScreen(
     LaunchedEffect(call.callId, isMediaActive, hasAudioPerm, call.speakerOff) {
         if (isMediaActive && hasAudioPerm) {
             CallMediaEngine.startAudio(context, !call.speakerOff)
+        }
+    }
+
+    var isScreenSharing by remember(call.callId) { mutableStateOf(false) }
+    val screenShareLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            isScreenSharing = CallMediaEngine.startScreenShare(context, res.resultCode, res.data!!)
         }
     }
 
@@ -358,6 +372,28 @@ fun CallOverlayScreen(
                         }
                     }
 
+                    if (!dp.isWatch && showScreenShare) {
+                        LiquidButton(
+                            onClick = {
+                                if (isScreenSharing) {
+                                    CallMediaEngine.stopScreenShare(context)
+                                    isScreenSharing = false
+                                } else {
+                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                                    if (mgr != null) screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                                }
+                            },
+                            backdrop = backdrop,
+                            tint = if (isScreenSharing) colors.accent else Color.Unspecified,
+                            glassEnabled = glassEnabled,
+                            isDarkTheme = true,
+                            height = 46.dp,
+                            horizontalPadding = 12.dp,
+                        ) {
+                            Text(if (isScreenSharing) "Dừng" else "Share", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     if (!dp.isWatch) {
                         LiquidButton(
                             onClick = onToggleSpeaker,
@@ -490,15 +526,36 @@ fun CallOverlayScreen(
 
         // Bottom circular action buttons (bigger and closer to caller name for incoming calls)
         if (call.incoming && (call.status.equals("incoming", true) || call.status.equals("ringing", true))) {
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(
-                        start = if (dp.isWatch) 10.dp else 40.dp,
-                        end = if (dp.isWatch) 10.dp else 40.dp,
-                        bottom = if (dp.isWatch) 24.dp else 96.dp,
-                    ),
+                    .padding(bottom = if (dp.isWatch) 24.dp else 72.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+            if (!dp.isWatch && onDeclineWithReply != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf("Đang bận", "Gọi lại sau", "Nhắn tin nhé").forEach { reply ->
+                        Box(
+                            modifier = Modifier
+                                .clip(Capsule())
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable { onDeclineWithReply(reply) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(reply, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (dp.isWatch) 10.dp else 40.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -525,6 +582,7 @@ fun CallOverlayScreen(
                         onAccept()
                     },
                 )
+            }
             }
         } else {
             Column(

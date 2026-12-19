@@ -183,6 +183,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             showHiddenChats = prefs.getBoolean("show_hidden", false),
             messageFontScale = prefs.getFloat("msg_font_scale", 1.0f),
             sendOnEnter = prefs.getBoolean("send_on_enter", true),
+            classicMode = prefs.getBoolean("classic_mode", false),
             showEmojiButton = prefs.getBoolean("show_emoji_btn", true),
             showQuickReplies = prefs.getBoolean("show_quick_replies", true),
             showLinkHighlight = prefs.getBoolean("show_link_highlight", true),
@@ -207,6 +208,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("show_hidden", s.showHiddenChats)
             .putFloat("msg_font_scale", s.messageFontScale)
             .putBoolean("send_on_enter", s.sendOnEnter)
+            .putBoolean("classic_mode", s.classicMode)
             .putBoolean("show_emoji_btn", s.showEmojiButton)
             .putBoolean("show_quick_replies", s.showQuickReplies)
             .putBoolean("show_link_highlight", s.showLinkHighlight)
@@ -1577,6 +1579,15 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (!res.optBoolean("ok", false)) {
                 showToast("Lỗi nghe máy: ${res.optString("error", "")}")
+            }
+        }
+    }
+
+    fun callDeclineWithReply(peerId: String, reply: String) {
+        callDecline()
+        if (peerId.isNotBlank() && reply.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ZaloBridge.nativeSendText(peerId, reply, "")
             }
         }
     }
