@@ -967,7 +967,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                             this[existing] = r.copy(count = r.count + 1)
                         }
                     } else {
-                        m.reactions + io.zalux.android.model.ReactionCount(icon = emoji, count = 1)
+                        m.reactions + io.zalux.android.model.ReactionBadge(icon = emoji, count = 1)
                     }
                     m.copy(reactions = nextReacts)
                 } else m
