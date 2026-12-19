@@ -56,6 +56,7 @@ import java.io.File
 @Immutable
 data class ZaluxUiState(
     val screen: AppScreen = AppScreen.Booting,
+    val demoMode: Boolean = false,
     val activeTab: MainTab = MainTab.Chats,
     val threadFilterTab: ThreadFilterTab = ThreadFilterTab.All,
     val settings: UiSettings = UiSettings(),
@@ -621,9 +622,166 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun enterDemoMode() {
+        viewModelScope.launch(Dispatchers.IO) { ZaloBridge.nativeQrCancel() }
+        val now = System.currentTimeMillis()
+        val demoThreads = listOf(
+            ThreadItem(
+                id = "demo_1",
+                name = "Minh Anh",
+                last = "Chiều nay rảnh đi cà phê không?",
+                avatar = "",
+                group = false,
+                oa = false,
+                cloud = false,
+                unread = 2,
+                lastTs = now - 60_000L,
+                pinned = true,
+                muted = false,
+                hidden = false,
+                archived = false,
+                lastMine = false,
+                lastSender = "Minh Anh",
+            ),
+            ThreadItem(
+                id = "demo_group",
+                name = "Nhóm Thiết Kế Zalux",
+                last = "@Bạn xem giúp bản giao diện mới nhé!",
+                avatar = "",
+                group = true,
+                oa = false,
+                cloud = false,
+                unread = 5,
+                lastTs = now - 300_000L,
+                pinned = false,
+                muted = false,
+                hidden = false,
+                archived = false,
+                lastMine = false,
+                lastSender = "Khánh Linh",
+            ),
+            ThreadItem(
+                id = "demo_cloud",
+                name = "Cloud của tôi",
+                last = "Bản ghi chú thiết kế v2.3.0",
+                avatar = "",
+                group = false,
+                oa = false,
+                cloud = true,
+                unread = 0,
+                lastTs = now - 3_600_000L,
+                pinned = false,
+                muted = false,
+                hidden = false,
+                archived = false,
+                lastMine = true,
+                lastSender = "Bạn",
+            ),
+        )
+        val demoFriends = listOf(
+            FriendItem(uid = "demo_1", name = "Minh Anh", avatar = "", phone = "0901234567", status = "Đang hoạt động", isOa = false),
+            FriendItem(uid = "demo_2", name = "Khánh Linh", avatar = "", phone = "0912345678", status = "Thiết kế UI/UX", isOa = false),
+            FriendItem(uid = "demo_3", name = "Hoàng Nam", avatar = "", phone = "0987654321", status = "", isOa = false),
+        )
+        _state.update { cur ->
+            ZaluxUiState(
+                screen = AppScreen.Main,
+                demoMode = true,
+                settings = cur.settings,
+                me = MeProfile(
+                    uid = "demo_me",
+                    name = "Tài khoản Demo",
+                    avatar = "",
+                    status = "Chế độ dùng thử (không cần đăng nhập)",
+                ),
+                threads = demoThreads,
+                friends = demoFriends,
+                toast = "Đang dùng chế độ Demo — không cần đăng nhập",
+            )
+        }
+    }
+
+    private fun demoMessagesFor(threadId: String): List<MessageItem> {
+        val now = System.currentTimeMillis()
+        return when (threadId) {
+            "demo_1" -> listOf(
+                MessageItem(
+                    msgId = "d1_1", cliId = "dc1_1", fromMe = false, sender = "Minh Anh", senderUid = "demo_1",
+                    text = "Chào bạn! Giao diện Liquid Glass mới mượt quá 😍",
+                    ts = now - 900_000L, msgType = "chat.text", kind = "text",
+                    reactions = listOf(io.zalux.android.model.ReactionBadge("/-heart", 1)),
+                ),
+                MessageItem(
+                    msgId = "d1_2", cliId = "dc1_2", fromMe = true, sender = "Bạn", senderUid = "demo_me",
+                    text = "Mình đang test chế độ Demo trên Zalux Android nè! Thử nhấn giữ để thả cảm xúc xem.",
+                    ts = now - 600_000L, msgType = "chat.text", kind = "text",
+                    quote = io.zalux.android.model.QuotePreview("Minh Anh", "Giao diện Liquid Glass mới mượt quá 😍"),
+                    reactions = listOf(io.zalux.android.model.ReactionBadge("/-strong", 2)),
+                ),
+                MessageItem(
+                    msgId = "d1_3", cliId = "dc1_3", fromMe = false, sender = "Minh Anh", senderUid = "demo_1",
+                    text = "Xem repo ở đây: https://github.com/KimKhoaDev/zalux-r",
+                    ts = now - 120_000L, msgType = "chat.text", kind = "text",
+                ),
+                MessageItem(
+                    msgId = "d1_4", cliId = "dc1_4", fromMe = false, sender = "Minh Anh", senderUid = "demo_1",
+                    text = "Chiều nay rảnh đi cà phê không?",
+                    ts = now - 60_000L, msgType = "chat.text", kind = "text",
+                ),
+            )
+            "demo_group" -> listOf(
+                MessageItem(
+                    msgId = "dg_1", cliId = "dgc_1", fromMe = false, sender = "Khánh Linh", senderUid = "demo_2",
+                    text = "Mọi người bình chọn màu chủ đạo mới nhé!",
+                    ts = now - 600_000L, msgType = "group.poll", kind = "poll",
+                    poll = io.zalux.android.model.PollData(
+                        pollId = 1001L,
+                        question = "Màu nhấn đẹp nhất cho Zalux?",
+                        options = listOf(
+                            io.zalux.android.model.PollOption(1L, "Xanh Zalo", 5L, true),
+                            io.zalux.android.model.PollOption(2L, "Tím Liquid", 3L, false),
+                            io.zalux.android.model.PollOption(3L, "Xanh Ngọc", 2L, false),
+                        ),
+                    ),
+                ),
+                MessageItem(
+                    msgId = "dg_2", cliId = "dgc_2", fromMe = false, sender = "Khánh Linh", senderUid = "demo_2",
+                    text = "@Bạn xem giúp bản giao diện mới nhé!",
+                    ts = now - 300_000L, msgType = "chat.text", kind = "text",
+                ),
+            )
+            else -> listOf(
+                MessageItem(
+                    msgId = "dc_1", cliId = "dcc_1", fromMe = true, sender = "Bạn", senderUid = "demo_me",
+                    text = "Bản ghi chú thiết kế v2.3.0 — Chế độ Demo hoạt động offline hoàn toàn.",
+                    ts = now - 3_600_000L, msgType = "chat.text", kind = "text",
+                ),
+            )
+        }
+    }
+
     fun openThread(threadId: String) {
         VoicePlayer.stop()
         NotificationHelper.cancelThreadNotification(getApplication(), threadId)
+        if (_state.value.demoMode) {
+            val msgs = demoMessagesFor(threadId)
+            _state.update { cur ->
+                cur.copy(
+                    selectedThreadId = threadId,
+                    messages = msgs,
+                    messagesLoading = false,
+                    pinnedMessages = emptyList(),
+                    replyTo = null,
+                    actionMessage = null,
+                    typingThreadId = null,
+                    playingVoiceKey = null,
+                    searchOpen = false,
+                    threads = cur.threads.map { if (it.id == threadId) it.copy(unread = 0) else it },
+                    scrollToBottomNonce = cur.scrollToBottomNonce + 1,
+                )
+            }
+            return
+        }
         _state.update { cur ->
             val switching = cur.selectedThreadId != threadId
             cur.copy(
@@ -770,12 +928,13 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else cur.threads
             cur.copy(
-                messages = cur.messages + optimistic,
+                messages = cur.messages + optimistic.copy(sending = cur.demoMode.not()),
                 threads = nextThreads,
                 replyTo = null,
                 scrollToBottomNonce = cur.scrollToBottomNonce + 1,
             )
         }
+        if (_state.value.demoMode) return
 
         viewModelScope.launch {
             val (ok, err) = withContext(Dispatchers.IO) {
@@ -1042,6 +1201,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendReaction(msg: MessageItem, emoji: String) {
         val tid = _state.value.selectedThreadId ?: return
+        val prevMsgs = _state.value.messages
         _state.update { cur ->
             val nextMsgs = cur.messages.map { m ->
                 if (m.stableKey == msg.stableKey) {
@@ -1059,16 +1219,22 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             }
             cur.copy(messages = nextMsgs, actionMessage = null)
         }
+        if (_state.value.demoMode) return
+        if (msg.msgId.isBlank() || msg.cliId.isBlank()) {
+            _state.update { it.copy(messages = prevMsgs) }
+            showToast("Không thể thả cảm xúc cho tin chưa đồng bộ xong")
+            return
+        }
         viewModelScope.launch {
-            val (msgs, ok) = withContext(Dispatchers.IO) {
+            val (ok, err) = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeSendReaction(tid, msg.msgId, msg.cliId, emoji))
-                val parsed = withContext(Dispatchers.Default) {
-                    JsonParsers.parseMessages(obj.optJSONArray("messages"))
-                }
-                parsed to obj.optBoolean("ok", false)
+                obj.optBoolean("ok", false) to obj.optString("error", "")
             }
-            if (ok && _state.value.selectedThreadId == tid && msgs.isNotEmpty()) {
-                _state.update { it.copy(messages = msgs) }
+            if (!ok) {
+                _state.update { cur ->
+                    if (cur.selectedThreadId == tid) cur.copy(messages = prevMsgs) else cur
+                }
+                showToast("Thả cảm xúc thất bại: ${err.ifBlank { "lỗi không xác định" }}")
             }
         }
     }
@@ -1076,6 +1242,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun recallMessage(msg: MessageItem) {
         val tid = _state.value.selectedThreadId ?: return
         _state.update { it.copy(actionMessage = null) }
+        if (_state.value.demoMode) {
+            _state.update { cur ->
+                cur.copy(messages = cur.messages.map { if (it.stableKey == msg.stableKey) it.copy(recalled = true, text = "Tin nhắn đã được thu hồi") else it })
+            }
+            return
+        }
         viewModelScope.launch {
             val (msgs, ok, err) = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeRecallMessage(tid, msg.msgId, msg.cliId))
@@ -1098,6 +1270,12 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteMessage(msg: MessageItem) {
         val tid = _state.value.selectedThreadId ?: return
         _state.update { it.copy(actionMessage = null) }
+        if (_state.value.demoMode) {
+            _state.update { cur ->
+                cur.copy(messages = cur.messages.filterNot { it.stableKey == msg.stableKey })
+            }
+            return
+        }
         viewModelScope.launch {
             val (msgs, ok, err) = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeDeleteMessage(tid, msg.msgId, msg.cliId, msg.senderUid))
@@ -1545,6 +1723,16 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         VoicePlayer.stop()
         CallMediaEngine.stopAll(getApplication())
         NotificationHelper.stopCallRinging(getApplication())
+        if (_state.value.demoMode) {
+            _state.update {
+                ZaluxUiState(
+                    screen = AppScreen.Login,
+                    settings = it.settings,
+                )
+            }
+            startQr()
+            return
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) { ZaloBridge.nativeLogout(wipe) }
             PhotoCache.clear()

@@ -142,6 +142,7 @@ fun ZaluxRootScreen(
                         glassEnabled = glassEnabled,
                         onRefreshQr = { vm.startQr() },
                         onSaveQr = { b64 -> vm.saveQrPhoto(b64) },
+                        onEnterDemo = { vm.enterDemoMode() },
                     )
                     AppScreen.Main -> Unit
                 }

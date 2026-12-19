@@ -257,6 +257,7 @@ fun LoginScreen(
     glassEnabled: Boolean,
     onRefreshQr: () -> Unit,
     onSaveQr: (String) -> Unit,
+    onEnterDemo: () -> Unit = {},
 ) {
     val colors = LocalZaluxColors.current
     val context = LocalContext.current
@@ -465,6 +466,17 @@ fun LoginScreen(
                         }
                     }
                 }
+
+                Text(
+                    text = if (dp.isWatch) "Dùng thử (Demo)" else "Dùng thử không cần đăng nhập (Demo)",
+                    color = colors.accent,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(Capsule())
+                        .clickable(onClick = onEnterDemo)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                )
             }
         }
     }
