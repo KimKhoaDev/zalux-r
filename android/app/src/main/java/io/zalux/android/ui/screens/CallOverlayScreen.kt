@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
@@ -77,7 +76,6 @@ import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedRectangle
 import io.zalux.android.media.CallMediaEngine
 import io.zalux.android.model.CallOverlay
-import io.zalux.android.ui.glass.FloatingGlassSurface
 import io.zalux.android.ui.theme.DisplayProfile
 import io.zalux.android.ui.theme.LocalZaluxColors
 import kotlinx.coroutines.delay
@@ -165,9 +163,9 @@ fun CallOverlayScreen(
         }
     }
 
-    LaunchedEffect(isMediaActive, call.camOn, hasCamPerm, localPreviewSurface, call.frontCamera, dp.isWatch) {
+    LaunchedEffect(isMediaActive, call.camOn, hasCamPerm, localPreviewSurface, call.frontCamera) {
         if (isMediaActive && call.camOn && hasCamPerm) {
-            CallMediaEngine.startCamera(context, localPreviewSurface, call.frontCamera, lowBandwidth = dp.isWatch)
+            CallMediaEngine.startCamera(context, localPreviewSurface, call.frontCamera, lowBandwidth = false)
         } else {
             CallMediaEngine.stopCamera()
         }
@@ -193,6 +191,7 @@ fun CallOverlayScreen(
 
     val isRinging = call.status.equals("incoming", true) || call.status.equals("ringing", true)
     val isConnected = call.connectedAtMs > 0L || call.status.equals("connected", true)
+    val isIncomingRinging = call.incoming && isRinging
     val statusText = when {
         call.connectedAtMs > 0L -> formatDurationSec(elapsedSecs)
         call.status.equals("incoming", true) -> "Đang gọi đến..."
@@ -222,16 +221,32 @@ fun CallOverlayScreen(
 
     val isVideoUi = isMediaActive && (call.video || call.peerCamOn || call.camOn || isScreenSharing)
 
-    // ──────────────────────────────────────────────────────────────────────────
-    // 1. VIDEO & SCREEN-SHARE CALL SCREEN
-    // ──────────────────────────────────────────────────────────────────────────
-    if (isVideoUi) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF050811)),
-        ) {
-            // Full-screen remote video surface
+    // Unified compact sizes — identical on phones and smartwatches
+    val topBtnSize = 36.dp
+    val bottomBtnSize = 44.dp
+    val endBtnSize = 50.dp
+    val topPad = dp.roundTopPad + 10.dp
+    val bottomPad = dp.roundBottomPad + 16.dp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isVideoUi) {
+                        listOf(Color(0xFF050811), Color(0xFF070B16), Color(0xFF050811))
+                    } else {
+                        listOf(
+                            Color(0xFF060B16),
+                            colors.accent.copy(alpha = 0.20f).blendOver(Color(0xFF0B1426)),
+                            Color(0xFF070D19),
+                        )
+                    },
+                ),
+            ),
+    ) {
+        // 1. Background layer (remote video surface OR audio ambient center avatar)
+        if (isVideoUi) {
             AndroidView(
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
@@ -244,392 +259,246 @@ fun CallOverlayScreen(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-
-            // Fallback center avatar while waiting for peer's video frame
+            // Subtle readability scrims
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.60f), Color.Transparent))),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.66f)))),
+            )
             if (!call.peerCamOn && !isConnected) {
                 Column(
-                    modifier = Modifier.align(Alignment.Center).padding(bottom = 48.dp),
+                    modifier = Modifier.align(Alignment.Center).padding(bottom = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     PulsingAvatarHalo(
                         name = call.peerName,
                         avatarUrl = call.peerAvatar,
                         accent = colors.accent,
-                        avatarSize = if (dp.isWatch) 58.dp else 94.dp,
+                        avatarSize = 68.dp,
                         animate = true,
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = call.peerName,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        style = if (dp.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        fontSize = 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = statusText,
                         color = Color.White.copy(alpha = 0.78f),
-                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
                     )
                 }
             }
-
-            // Top & bottom scrims for crisp readability over bright video
-            Box(
+        } else {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (dp.isWatch) 72.dp else 132.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent),
-                        ),
-                    ),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (dp.isWatch) 84.dp else 160.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                        ),
-                    ),
-            )
-
-            // Top floating call header pill
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = dp.roundTopPad + if (dp.isWatch) 8.dp else 12.dp, start = dp.horizontalPad, end = if (call.camOn) (if (dp.isWatch) 72.dp else 128.dp) else dp.horizontalPad),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .align(Alignment.Center)
+                    .padding(horizontal = dp.horizontalPad)
+                    .padding(bottom = 44.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                FloatingGlassSurface(
-                    backdrop = backdrop,
-                    glassEnabled = glassEnabled,
-                    shape = Capsule(),
-                    tintColor = Color(0x990B1220),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (dp.isWatch) 10.dp else 12.dp, vertical = if (dp.isWatch) 6.dp else 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (isConnected) colors.onlineGreen else colors.accent),
-                        )
-                        Column {
-                            Text(
-                                text = call.peerName,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = if (dp.isWatch) 12.sp else 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = buildString {
-                                    append(statusText)
-                                    if (isScreenSharing) append(" • Đang chia sẻ màn hình")
-                                    else if (call.peerMuted) append(" • Đã tắt mic")
-                                },
-                                color = Color.White.copy(alpha = 0.76f),
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Local camera PiP preview
-            if (call.camOn) {
-                val pipW = if (dp.isWatch) 56.dp else 104.dp
-                val pipH = if (dp.isWatch) 74.dp else 144.dp
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = dp.roundTopPad + if (dp.isWatch) 8.dp else 12.dp, end = dp.horizontalPad)
-                        .size(pipW, pipH)
-                        .clip(RoundedRectangle(if (dp.isWatch) 14.dp else 20.dp))
-                        .background(Color(0xFF101827))
-                        .border(1.25.dp, Color.White.copy(alpha = 0.38f), RoundedRectangle(if (dp.isWatch) 14.dp else 20.dp)),
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            SurfaceView(ctx).apply {
-                                setZOrderMediaOverlay(true)
-                                holder.addCallback(object : SurfaceHolder.Callback {
-                                    override fun surfaceCreated(holder: SurfaceHolder) { localPreviewSurface = holder.surface }
-                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) { localPreviewSurface = holder.surface }
-                                    override fun surfaceDestroyed(holder: SurfaceHolder) { localPreviewSurface = null }
-                                })
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (!dp.isWatch) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(6.dp)
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .clickable(onClick = onSwitchCamera),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Rounded.FlipCameraAndroid,
-                                contentDescription = "Đảo camera",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Bottom floating Liquid Glass control dock
-            FloatingGlassSurface(
-                backdrop = backdrop,
-                glassEnabled = glassEnabled,
-                shape = Capsule(),
-                tintColor = Color(0xB30F172A),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(
-                        start = dp.horizontalPad,
-                        end = dp.horizontalPad,
-                        bottom = dp.roundBottomPad + if (dp.isWatch) 10.dp else 20.dp,
-                    ),
-            ) {
-                val btnSize = if (dp.isWatch) 40.dp else 50.dp
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = if (dp.isWatch) 10.dp else 14.dp,
-                        vertical = if (dp.isWatch) 8.dp else 10.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(if (dp.isWatch) 8.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CallDockIcon(
-                        icon = if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                        desc = "Micro",
-                        active = call.muted,
-                        activeColor = Color.White,
-                        activeIconTint = Color(0xFF0F172A),
-                        size = btnSize,
-                        onClick = onToggleMute,
-                    )
-                    CallDockIcon(
-                        icon = if (call.camOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                        desc = "Camera",
-                        active = call.camOn,
-                        activeColor = colors.accent,
-                        size = btnSize,
-                        onClick = handleToggleCam,
-                    )
-                    if (!dp.isWatch && showScreenShare) {
-                        CallDockIcon(
-                            icon = if (isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                            desc = if (isScreenSharing) "Dừng chia sẻ" else "Chia sẻ màn hình",
-                            active = isScreenSharing,
-                            activeColor = colors.accent,
-                            size = btnSize,
-                            onClick = toggleScreenShare,
-                        )
-                    }
-                    if (!dp.isWatch) {
-                        CallDockIcon(
-                            icon = if (call.speakerOff) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                            desc = "Loa ngoài",
-                            active = !call.speakerOff,
-                            activeColor = colors.accent,
-                            size = btnSize,
-                            onClick = onToggleSpeaker,
-                        )
-                    }
-                    CallDockIcon(
-                        icon = Icons.Rounded.CallEnd,
-                        desc = "Kết thúc",
-                        active = true,
-                        activeColor = colors.danger,
-                        size = if (dp.isWatch) 42.dp else 52.dp,
-                        onClick = onHangup,
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    // ──────────────────────────────────────────────────────────────────────────
-    // 2. AUDIO & INCOMING CALL SCREEN (Phone & Smartwatch)
-    // ──────────────────────────────────────────────────────────────────────────
-    val isIncomingRinging = call.incoming && isRinging
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF060B16),
-                        colors.accent.copy(alpha = 0.22f).blendOver(Color(0xFF0B1426)),
-                        Color(0xFF070D19),
-                    ),
-                ),
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(
-                start = dp.horizontalPad,
-                end = dp.horizontalPad,
-                top = dp.roundTopPad + if (dp.isWatch) 10.dp else 18.dp,
-                bottom = dp.roundBottomPad + if (dp.isWatch) 14.dp else 26.dp,
-            ),
-    ) {
-        // Top call type pill
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .clip(Capsule())
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.14f), Capsule())
-                .padding(horizontal = if (dp.isWatch) 10.dp else 14.dp, vertical = if (dp.isWatch) 4.dp else 6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = if (call.video) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                    contentDescription = null,
-                    tint = if (isIncomingRinging) colors.onlineGreen else colors.accent,
-                    modifier = Modifier.size(if (dp.isWatch) 12.dp else 14.dp),
+                PulsingAvatarHalo(
+                    name = call.peerName,
+                    avatarUrl = call.peerAvatar,
+                    accent = if (isIncomingRinging) colors.onlineGreen else colors.accent,
+                    avatarSize = 74.dp,
+                    animate = isRinging,
                 )
+                Spacer(Modifier.height(12.dp))
                 Text(
-                    text = when {
-                        call.isGroup -> "Cuộc gọi nhóm"
-                        call.video -> if (dp.isWatch) "Video" else "Cuộc gọi video"
-                        else -> if (dp.isWatch) "Thoại" else "Cuộc gọi thoại"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = if (dp.isWatch) 10.sp else 12.sp,
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontWeight = FontWeight.SemiBold,
+                    text = call.peerName,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-        }
-
-        // Center caller avatar + pulsing halo + name + status/timer
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = if (dp.isWatch) 42.dp else if (isIncomingRinging) 110.dp else 132.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            PulsingAvatarHalo(
-                name = call.peerName,
-                avatarUrl = call.peerAvatar,
-                accent = if (isIncomingRinging) colors.onlineGreen else colors.accent,
-                avatarSize = if (dp.isWatch) 64.dp else 116.dp,
-                animate = isRinging,
-            )
-
-            Spacer(Modifier.height(if (dp.isWatch) 8.dp else 20.dp))
-            Text(
-                text = call.peerName,
-                style = if (dp.isWatch) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .clip(Capsule())
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = buildString {
                         append(statusText)
-                        if (call.peerMuted) append(" • Đối phương tắt mic")
+                        if (isScreenSharing) append(" • Chia sẻ MH")
+                        else if (call.peerMuted) append(" • Tắt mic")
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isConnected) colors.onlineGreen else Color.White.copy(alpha = 0.8f),
+                    color = if (isConnected) colors.onlineGreen else Color.White.copy(alpha = 0.76f),
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
         }
 
-        // Bottom controls
+        // 2. Top Floating Bar: compact info pill (left) + floating action buttons (right)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = topPad, start = dp.horizontalPad, end = dp.horizontalPad),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(Capsule())
+                    .background(Color(0x990C1424))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), Capsule())
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isConnected) colors.onlineGreen else colors.accent),
+                )
+                Text(
+                    text = if (isVideoUi) call.peerName else (if (call.isGroup) "Nhóm" else if (call.video) "Video" else "Thoại"),
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isVideoUi) {
+                    Text(
+                        text = "• $statusText",
+                        color = Color.White.copy(alpha = 0.74f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            // Floating utility buttons on TOP (no container wrapper)
+            if (isMediaActive) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showScreenShare) {
+                        FloatingCallIcon(
+                            icon = if (isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                            desc = "Chia sẻ màn hình",
+                            active = isScreenSharing,
+                            activeColor = colors.accent,
+                            size = topBtnSize,
+                            onClick = toggleScreenShare,
+                        )
+                    }
+                    if (call.camOn) {
+                        FloatingCallIcon(
+                            icon = Icons.Rounded.FlipCameraAndroid,
+                            desc = "Đảo camera",
+                            active = false,
+                            activeColor = colors.accent,
+                            size = topBtnSize,
+                            onClick = onSwitchCamera,
+                        )
+                    }
+                    FloatingCallIcon(
+                        icon = if (call.speakerOff) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        desc = "Loa ngoài",
+                        active = !call.speakerOff,
+                        activeColor = colors.accent,
+                        size = topBtnSize,
+                        onClick = onToggleSpeaker,
+                    )
+                }
+            }
+        }
+
+        // 3. Compact local camera PiP (when camera on)
+        if (isVideoUi && call.camOn) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = topPad + topBtnSize + 10.dp, end = dp.horizontalPad)
+                    .size(74.dp, 102.dp)
+                    .clip(RoundedRectangle(14.dp))
+                    .background(Color(0xFF101827))
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedRectangle(14.dp)),
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            setZOrderMediaOverlay(true)
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) { localPreviewSurface = holder.surface }
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) { localPreviewSurface = holder.surface }
+                                override fun surfaceDestroyed(holder: SurfaceHolder) { localPreviewSurface = null }
+                            })
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        // 4. Bottom Floating Buttons (NO wrapping dock/bar — every button floats directly)
         if (isIncomingRinging) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(bottom = if (dp.isWatch) 12.dp else 20.dp),
+                    .navigationBarsPadding()
+                    .padding(start = dp.horizontalPad, end = dp.horizontalPad, bottom = bottomPad),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 10.dp else 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!dp.isWatch && onDeclineWithReply != null) {
+                if (onDeclineWithReply != null) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        listOf("Đang bận", "Gọi lại sau", "Nhắn tin nhé").forEach { reply ->
+                        listOf("Đang bận", "Gọi lại sau", "Nhắn tin").forEach { reply ->
                             Box(
                                 modifier = Modifier
                                     .clip(Capsule())
-                                    .background(Color.White.copy(alpha = 0.12f))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.18f), Capsule())
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.20f), Capsule())
                                     .clickable { onDeclineWithReply(reply) }
-                                    .padding(horizontal = 13.dp, vertical = 8.dp),
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                             ) {
-                                Text(
-                                    text = reply,
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
+                                Text(reply, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
                 }
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = if (dp.isWatch) 14.dp else 44.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CallCircleAction(
+                    FloatingCallIcon(
                         icon = Icons.Rounded.CallEnd,
-                        label = if (dp.isWatch) null else "Từ chối",
-                        bgColor = colors.danger,
-                        size = if (dp.isWatch) 56.dp else 72.dp,
+                        desc = "Từ chối",
+                        active = true,
+                        activeColor = colors.danger,
+                        size = 56.dp,
                         onClick = onDecline,
                     )
-                    CallCircleAction(
+                    FloatingCallIcon(
                         icon = if (call.video) Icons.Rounded.Videocam else Icons.Rounded.Call,
-                        label = if (dp.isWatch) null else "Trả lời",
-                        bgColor = colors.onlineGreen,
-                        size = if (dp.isWatch) 56.dp else 72.dp,
+                        desc = "Trả lời",
+                        active = true,
+                        activeColor = colors.onlineGreen,
+                        size = 56.dp,
                         onClick = {
                             val missing = buildList {
                                 if (!hasAudioPerm) add(Manifest.permission.RECORD_AUDIO)
@@ -644,80 +513,39 @@ fun CallOverlayScreen(
                 }
             }
         } else {
-            Column(
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 10.dp else 22.dp),
+                    .navigationBarsPadding()
+                    .padding(bottom = bottomPad),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Frosted pill grouping secondary audio controls
-                FloatingGlassSurface(
-                    backdrop = backdrop,
-                    glassEnabled = glassEnabled,
-                    shape = RoundedRectangle(if (dp.isWatch) 28.dp else 30.dp),
-                    tintColor = Color(0x88111B30),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (dp.isWatch) 10.dp else 18.dp,
-                            vertical = if (dp.isWatch) 8.dp else 14.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(if (dp.isWatch) 10.dp else 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CallCircleAction(
-                            icon = if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                            label = if (dp.isWatch) null else if (call.muted) "Bật mic" else "Tắt mic",
-                            bgColor = if (call.muted) Color.White else Color.White.copy(alpha = 0.14f),
-                            iconTint = if (call.muted) Color(0xFF0F172A) else Color.White,
-                            size = if (dp.isWatch) 42.dp else 54.dp,
-                            onClick = onToggleMute,
-                        )
-                        CallCircleAction(
-                            icon = if (call.camOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                            label = if (dp.isWatch) null else "Camera",
-                            bgColor = if (call.camOn) colors.accent else Color.White.copy(alpha = 0.14f),
-                            size = if (dp.isWatch) 42.dp else 54.dp,
-                            onClick = handleToggleCam,
-                        )
-                        if (!dp.isWatch && showScreenShare && isMediaActive) {
-                            CallCircleAction(
-                                icon = if (isScreenSharing) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
-                                label = if (isScreenSharing) "Dừng" else "Chia sẻ",
-                                bgColor = if (isScreenSharing) colors.accent else Color.White.copy(alpha = 0.14f),
-                                size = 54.dp,
-                                onClick = toggleScreenShare,
-                            )
-                        }
-                        CallCircleAction(
-                            icon = if (call.speakerOff) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                            label = if (dp.isWatch) null else if (call.speakerOff) "Loa trong" else "Loa ngoài",
-                            bgColor = if (!call.speakerOff) colors.accent else Color.White.copy(alpha = 0.14f),
-                            size = if (dp.isWatch) 42.dp else 54.dp,
-                            onClick = onToggleSpeaker,
-                        )
-                        if (dp.isWatch) {
-                            CallCircleAction(
-                                icon = Icons.Rounded.CallEnd,
-                                label = null,
-                                bgColor = colors.danger,
-                                size = 44.dp,
-                                onClick = onHangup,
-                            )
-                        }
-                    }
-                }
-
-                if (!dp.isWatch) {
-                    CallCircleAction(
-                        icon = Icons.Rounded.CallEnd,
-                        label = "Kết thúc",
-                        bgColor = colors.danger,
-                        size = 66.dp,
-                        onClick = onHangup,
-                    )
-                }
+                FloatingCallIcon(
+                    icon = if (call.muted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                    desc = "Micro",
+                    active = call.muted,
+                    activeColor = Color.White,
+                    activeIconTint = Color(0xFF0F172A),
+                    size = bottomBtnSize,
+                    onClick = onToggleMute,
+                )
+                FloatingCallIcon(
+                    icon = if (call.camOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                    desc = "Camera",
+                    active = call.camOn,
+                    activeColor = colors.accent,
+                    size = bottomBtnSize,
+                    onClick = handleToggleCam,
+                )
+                FloatingCallIcon(
+                    icon = Icons.Rounded.CallEnd,
+                    desc = "Kết thúc",
+                    active = true,
+                    activeColor = colors.danger,
+                    size = endBtnSize,
+                    onClick = onHangup,
+                )
             }
         }
     }
@@ -735,7 +563,7 @@ private fun PulsingAvatarHalo(
         val transition = rememberInfiniteTransition(label = "callPulse")
         val s by transition.animateFloat(
             initialValue = 1f,
-            targetValue = 1.18f,
+            targetValue = 1.16f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
@@ -748,19 +576,19 @@ private fun PulsingAvatarHalo(
     }
 
     Box(
-        modifier = Modifier.size(avatarSize * 1.48f),
+        modifier = Modifier.size(avatarSize * 1.44f),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(avatarSize * 1.32f)
+                .size(avatarSize * 1.28f)
                 .scale(pulse)
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            accent.copy(alpha = if (animate) 0.40f else 0.26f),
-                            accent.copy(alpha = 0.10f),
+                            accent.copy(alpha = if (animate) 0.38f else 0.24f),
+                            accent.copy(alpha = 0.08f),
                             Color.Transparent,
                         ),
                     ),
@@ -768,9 +596,9 @@ private fun PulsingAvatarHalo(
         )
         Box(
             modifier = Modifier
-                .size(avatarSize + 8.dp)
+                .size(avatarSize + 6.dp)
                 .clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = 0.26f), CircleShape),
+                .border(1.25.dp, Color.White.copy(alpha = 0.26f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             ZaluxAvatar(
@@ -783,7 +611,7 @@ private fun PulsingAvatarHalo(
 }
 
 @Composable
-private fun CallDockIcon(
+private fun FloatingCallIcon(
     icon: ImageVector,
     desc: String,
     active: Boolean,
@@ -796,8 +624,8 @@ private fun CallDockIcon(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (active) activeColor else Color.White.copy(alpha = 0.15f))
-            .border(0.75.dp, Color.White.copy(alpha = if (active) 0.22f else 0.12f), CircleShape)
+            .background(if (active) activeColor else Color(0xA6141F35))
+            .border(0.75.dp, Color.White.copy(alpha = if (active) 0.24f else 0.16f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -805,46 +633,8 @@ private fun CallDockIcon(
             imageVector = icon,
             contentDescription = desc,
             tint = if (active) activeIconTint else Color.White,
-            modifier = Modifier.size(size * 0.44f),
+            modifier = Modifier.size(size * 0.46f),
         )
-    }
-}
-
-@Composable
-private fun CallCircleAction(
-    icon: ImageVector,
-    label: String?,
-    bgColor: Color,
-    size: Dp,
-    iconTint: Color = Color.White,
-    onClick: () -> Unit,
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(bgColor)
-                .border(0.75.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                .clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(size * 0.44f),
-            )
-        }
-        if (label != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = label,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
     }
 }
 

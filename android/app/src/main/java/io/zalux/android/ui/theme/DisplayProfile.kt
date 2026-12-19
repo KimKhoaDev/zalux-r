@@ -35,27 +35,19 @@ fun rememberDisplayProfile(
     val h = cfg.screenHeightDp.coerceAtLeast(160)
     val minDim = minOf(w, h)
 
-    val isWatch = when (watchPref) {
-        WatchModePref.Auto -> minDim < 360
-        WatchModePref.AlwaysWatch -> true
-        WatchModePref.AlwaysPhone -> false
-    }
+    val isWatch = false
 
     val isRoundWatch = when (roundPref) {
-        RoundInsetPref.Auto -> cfg.isScreenRound || (isWatch && abs(w - h) < 48)
+        RoundInsetPref.Auto -> cfg.isScreenRound
         RoundInsetPref.On -> true
         RoundInsetPref.Off -> false
     }
 
-    val isTwoPane = !isWatch && w >= 680
+    val isTwoPane = w >= 680
 
-    val horizontalPad = when {
-        isRoundWatch -> (w * 0.11f).dp.coerceIn(14.dp, 30.dp)
-        isWatch -> 8.dp
-        else -> 14.dp
-    }
-    val roundTopPad = if (isRoundWatch) (h * 0.08f).dp.coerceIn(12.dp, 26.dp) else 0.dp
-    val roundBottomPad = if (isRoundWatch) (h * 0.09f).dp.coerceIn(14.dp, 28.dp) else 0.dp
+    val horizontalPad = if (isRoundWatch) (w * 0.10f).dp.coerceIn(12.dp, 26.dp) else 12.dp
+    val roundTopPad = if (isRoundWatch) (h * 0.07f).dp.coerceIn(10.dp, 22.dp) else 0.dp
+    val roundBottomPad = if (isRoundWatch) (h * 0.08f).dp.coerceIn(12.dp, 24.dp) else 0.dp
 
     return DisplayProfile(
         widthDp = w,
@@ -66,8 +58,8 @@ fun rememberDisplayProfile(
         horizontalPad = horizontalPad,
         roundTopPad = roundTopPad,
         roundBottomPad = roundBottomPad,
-        minTouchTarget = if (isWatch) 38.dp else 46.dp,
-        avatarSize = if (isWatch) 34.dp else 46.dp,
-        maxPhotoDecodePx = if (isWatch) 280 else 720,
+        minTouchTarget = 42.dp,
+        avatarSize = 42.dp,
+        maxPhotoDecodePx = 640,
     )
 }

@@ -383,16 +383,6 @@ fun SettingsScreen(
                                     onSelect = { scale -> onUpdateSettings { it.copy(messageFontScale = scale) } },
                                 )
                                 ChipGroup(
-                                    label = "Chế độ thiết bị",
-                                    options = listOf(
-                                        WatchModePref.Auto to "Tự động",
-                                        WatchModePref.AlwaysWatch to "Đồng hồ",
-                                        WatchModePref.AlwaysPhone to "Điện thoại",
-                                    ),
-                                    isSelected = { settings.watchModePref == it },
-                                    onSelect = { pref -> onUpdateSettings { it.copy(watchModePref = pref) } },
-                                )
-                                ChipGroup(
                                     label = "Đệm màn hình tròn",
                                     options = listOf(
                                         RoundInsetPref.Auto to "Tự động",
