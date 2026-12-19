@@ -679,9 +679,9 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             ),
         )
         val demoFriends = listOf(
-            FriendItem(uid = "demo_1", name = "Minh Anh", avatar = "", phone = "0901234567", status = "Đang hoạt động", isOa = false),
-            FriendItem(uid = "demo_2", name = "Khánh Linh", avatar = "", phone = "0912345678", status = "Thiết kế UI/UX", isOa = false),
-            FriendItem(uid = "demo_3", name = "Hoàng Nam", avatar = "", phone = "0987654321", status = "", isOa = false),
+            FriendItem(uid = "demo_1", name = "Minh Anh", avatar = "", online = true, status = "Đang hoạt động"),
+            FriendItem(uid = "demo_2", name = "Khánh Linh", avatar = "", online = true, status = "Thiết kế UI/UX"),
+            FriendItem(uid = "demo_3", name = "Hoàng Nam", avatar = "", online = false, status = ""),
         )
         _state.update { cur ->
             ZaluxUiState(
