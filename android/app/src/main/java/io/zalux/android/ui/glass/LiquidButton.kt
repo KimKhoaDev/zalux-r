@@ -23,14 +23,13 @@ import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastCoerceAtMost
 import androidx.compose.ui.util.lerp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -39,7 +38,8 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * Kyant0 LiquidButton: refractive capsule button with press-scale morph and AGSL glow.
+ * Direct port of Kyant0/AndroidLiquidGlass LiquidButton with magnetic drag-tilt physics
+ * and API 24+ safe fallback when live glass is disabled.
  */
 @Composable
 fun LiquidButton(
@@ -49,21 +49,19 @@ fun LiquidButton(
     isInteractive: Boolean = true,
     tint: Color = Color.Unspecified,
     surfaceColor: Color = Color.Unspecified,
-    height: Dp = 44.dp,
-    horizontalPadding: Dp = 14.dp,
+    height: Dp = 48.dp,
+    horizontalPadding: Dp = 16.dp,
     glassEnabled: Boolean = true,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable RowScope.() -> Unit,
 ) {
-    val liveGlass = canUseLiveGlass(glassEnabled)
-    val resolvedSurface = when {
-        surfaceColor.isSpecified -> surfaceColor
-        tint.isSpecified -> tint
-        isDarkTheme -> Color.White.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.72f)
-    }
-
-    if (!liveGlass) {
+    if (!canUseLiveGlass(glassEnabled)) {
+        val resolvedSurface = when {
+            surfaceColor.isSpecified -> surfaceColor
+            tint.isSpecified -> tint
+            isDarkTheme -> Color.White.copy(alpha = 0.14f)
+            else -> Color.White.copy(alpha = 0.72f)
+        }
         Row(
             modifier = modifier
                 .clip(Capsule())
@@ -72,7 +70,7 @@ fun LiquidButton(
                 .clickable(onClick = onClick)
                 .height(height)
                 .padding(horizontal = horizontalPadding),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -80,34 +78,46 @@ fun LiquidButton(
     }
 
     val animationScope = rememberCoroutineScope()
-    val interactiveHighlight = remember(animationScope) { InteractiveHighlight(animationScope = animationScope) }
+    val interactiveHighlight = remember(animationScope) {
+        InteractiveHighlight(animationScope = animationScope)
+    }
 
     Row(
         modifier
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { Capsule() },
-                highlight = { Highlight.Default.copy(alpha = 0.72f) },
-                shadow = {
-                    Shadow(
-                        radius = 8.dp,
-                        color = Color.Black.copy(alpha = if (isDarkTheme) 0.28f else 0.10f),
-                    )
-                },
                 effects = {
                     vibrancy()
-                    blur(4f.dp.toPx())
+                    blur(2f.dp.toPx())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        lens(12f.dp.toPx(), 20f.dp.toPx(), chromaticAberration = true)
+                        lens(12f.dp.toPx(), 24f.dp.toPx())
                     }
                 },
                 layerBlock = if (isInteractive) {
                     {
+                        val width = size.width.coerceAtLeast(1f)
                         val heightPx = size.height.coerceAtLeast(1f)
+
                         val progress = interactiveHighlight.pressProgress
                         val scale = lerp(1f, 1f + 4f.dp.toPx() / heightPx, progress)
-                        scaleX = scale
-                        scaleY = scale
+
+                        val maxOffset = size.minDimension.coerceAtLeast(1f)
+                        val initialDerivative = 0.05f
+                        val offset = interactiveHighlight.offset
+                        translationX = maxOffset * tanh(initialDerivative * offset.x / maxOffset)
+                        translationY = maxOffset * tanh(initialDerivative * offset.y / maxOffset)
+
+                        val maxDragScale = 4f.dp.toPx() / heightPx
+                        val offsetAngle = atan2(offset.y, offset.x)
+                        scaleX =
+                            scale +
+                                maxDragScale * abs(cos(offsetAngle) * offset.x / size.maxDimension.coerceAtLeast(1f)) *
+                                (width / heightPx).fastCoerceAtMost(1f)
+                        scaleY =
+                            scale +
+                                maxDragScale * abs(sin(offsetAngle) * offset.y / size.maxDimension.coerceAtLeast(1f)) *
+                                (heightPx / width).fastCoerceAtMost(1f)
                     }
                 } else {
                     null
@@ -115,25 +125,31 @@ fun LiquidButton(
                 onDrawSurface = {
                     if (tint.isSpecified) {
                         drawRect(tint, blendMode = BlendMode.Hue)
-                        drawRect(tint.copy(alpha = 0.68f))
-                    } else if (surfaceColor.isSpecified) {
+                        drawRect(tint.copy(alpha = 0.75f))
+                    }
+                    if (surfaceColor.isSpecified) {
                         drawRect(surfaceColor)
-                    } else {
-                        drawRect(resolvedSurface.copy(alpha = if (isDarkTheme) 0.26f else 0.56f))
                     }
                 },
             )
-            .then(if (isInteractive) interactiveHighlight.modifier else Modifier)
-            .then(interactiveHighlight.drawHighlightModifier)
             .clickable(
                 interactionSource = null,
                 indication = if (isInteractive) null else LocalIndication.current,
                 role = Role.Button,
                 onClick = onClick,
             )
+            .then(
+                if (isInteractive) {
+                    Modifier
+                        .then(interactiveHighlight.modifier)
+                        .then(interactiveHighlight.gestureModifier)
+                } else {
+                    Modifier
+                },
+            )
             .height(height)
             .padding(horizontal = horizontalPadding),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
