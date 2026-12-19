@@ -779,6 +779,196 @@ impl BridgeCore {
         ok_json()
     }
 
+    pub fn typing_start(&self, thread_id: &str) {
+        let tid = thread_id.trim().to_string();
+        if tid.is_empty() {
+            return;
+        }
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            let _ = core.typing_start(&tid).await;
+        });
+    }
+
+    pub fn typing_stop(&self, thread_id: &str) {
+        let tid = thread_id.trim().to_string();
+        if tid.is_empty() {
+            return;
+        }
+        let core = self.core.clone();
+        self.rt.spawn(async move {
+            let _ = core.typing_stop(&tid).await;
+        });
+    }
+
+    pub fn save_to_cloud(
+        &self,
+        thread_id: &str,
+        msg_id: &str,
+        cli_id: &str,
+        cloud_id: &str,
+    ) -> Value {
+        self.rt.block_on(async {
+            match self
+                .core
+                .forward_message_by_id_to_cloud(thread_id, msg_id, cli_id, cloud_id)
+                .await
+            {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn send_contact_card(&self, thread_id: &str, contact_uid: &str, phone: &str) -> Value {
+        self.rt.block_on(async {
+            let ph = phone.trim();
+            let opt_ph = if ph.is_empty() { None } else { Some(ph) };
+            match self.core.send_contact_card(thread_id, contact_uid, opt_ph).await {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn poll_detail(&self, poll_id: i64) -> Value {
+        self.rt.block_on(async {
+            match self.core.poll_detail(poll_id).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn poll_add_option(&self, poll_id: i64, option_text: &str) -> Value {
+        self.rt.block_on(async {
+            let text = option_text.trim();
+            if text.is_empty() {
+                return err_json("Thiếu nội dung phương án");
+            }
+            match self.core.poll_add_option(poll_id, &[text.to_string()], &[]).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn poll_lock(&self, poll_id: i64) -> Value {
+        self.rt.block_on(async {
+            match self.core.poll_lock(poll_id).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn todo_list(&self) -> Value {
+        self.rt.block_on(async {
+            match self.core.todo_list().await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn todo_create(&self, content: &str, due_ms: i64, thread_id: &str) -> Value {
+        self.rt.block_on(async {
+            let tid = if thread_id.trim().is_empty() {
+                None
+            } else {
+                Some(thread_id.trim())
+            };
+            match self.core.todo_create(content, &[], due_ms, tid).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn todo_update_status(&self, id: &str, done: bool) -> Value {
+        self.rt.block_on(async {
+            match self.core.todo_update_status(id, done).await {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn todo_delete(&self, id: &str) -> Value {
+        self.rt.block_on(async {
+            match self.core.todo_delete(id).await {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn set_mute_timed(&self, thread_id: &str, action: i64, duration_secs: i64) -> Value {
+        self.rt.block_on(async {
+            match self.core.set_mute(thread_id, action, duration_secs).await {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn create_group(&self, name: &str, members_json: &str) -> Value {
+        self.rt.block_on(async {
+            let members: Vec<String> = serde_json::from_str(members_json).unwrap_or_default();
+            match self.core.create_group(name, &members).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn rename_group(&self, group_id: &str, name: &str) -> Value {
+        self.rt.block_on(async {
+            match self.core.rename_group(group_id, name).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn group_invite_members(&self, group_id: &str, members_json: &str) -> Value {
+        self.rt.block_on(async {
+            let members: Vec<String> = serde_json::from_str(members_json).unwrap_or_default();
+            match self.core.group_invite_members(group_id, &members).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn group_remove_members(&self, group_id: &str, members_json: &str) -> Value {
+        self.rt.block_on(async {
+            let members: Vec<String> = serde_json::from_str(members_json).unwrap_or_default();
+            match self.core.group_remove_members(group_id, &members).await {
+                Ok(data) => json!({ "ok": true, "data": data }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn group_leave(&self, group_id: &str, silent: bool) -> Value {
+        self.rt.block_on(async {
+            match self.core.group_leave(group_id, silent).await {
+                Ok(_) => ok_json(),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
+    pub fn group_link(&self, group_id: &str, action: &str) -> Value {
+        self.rt.block_on(async {
+            match self.core.group_link(group_id, action).await {
+                Ok(link) => json!({ "ok": true, "link": link }),
+                Err(e) => err_json(e),
+            }
+        })
+    }
+
     fn build_local_threads(&self) -> Vec<Value> {
         let convs = self.core.db.conversations();
         if convs.is_empty() {

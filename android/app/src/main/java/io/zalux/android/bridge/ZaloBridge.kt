@@ -119,6 +119,24 @@ object ZaloBridge {
     external fun nativePollCallVideo(timeoutMs: Int): ByteArray?
     external fun nativeShrinkMemory()
     external fun nativeCheckpointDb(): String
+    external fun nativeTypingStart(threadId: String)
+    external fun nativeTypingStop(threadId: String)
+    external fun nativeSaveToCloud(threadId: String, msgId: String, cliId: String, cloudId: String): String
+    external fun nativeSendContactCard(threadId: String, contactUid: String, phone: String): String
+    external fun nativePollDetail(pollId: Long): String
+    external fun nativePollAddOption(pollId: Long, optionText: String): String
+    external fun nativePollLock(pollId: Long): String
+    external fun nativeTodoList(): String
+    external fun nativeTodoCreate(content: String, dueMs: Long, threadId: String): String
+    external fun nativeTodoUpdateStatus(id: String, done: Boolean): String
+    external fun nativeTodoDelete(id: String): String
+    external fun nativeSetMuteTimed(threadId: String, action: Long, durationSecs: Long): String
+    external fun nativeCreateGroup(name: String, membersJson: String): String
+    external fun nativeRenameGroup(groupId: String, name: String): String
+    external fun nativeGroupInviteMembers(groupId: String, membersJson: String): String
+    external fun nativeGroupRemoveMembers(groupId: String, membersJson: String): String
+    external fun nativeGroupLeave(groupId: String, silent: Boolean): String
+    external fun nativeGroupLink(groupId: String, action: String): String
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

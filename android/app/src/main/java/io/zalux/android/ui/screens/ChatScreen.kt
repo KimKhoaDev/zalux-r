@@ -52,6 +52,10 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -377,6 +381,8 @@ fun ChatScreen(
                         onLongClick = { vm.openMessageActions(msg) },
                         onOpenPhoto = { url -> vm.openLightbox(url) },
                         onVotePoll = { pollId, optId -> vm.votePoll(pollId, optId) },
+                        onPollAddOption = { pollId, txt -> vm.pollAddOption(pollId, txt) },
+                        onPollLock = { pollId -> vm.pollLock(pollId) },
                         onToggleVoice = { vm.toggleVoicePlayback(msg) },
                         onOpenUrl = { url ->
                             runCatching { uriHandler.openUri(url) }
@@ -795,6 +801,7 @@ fun ChatScreen(
                                     onValueChange = {
                                         composerText = it
                                         vm.setDraft(thread.id, it)
+                                        vm.notifyTyping(thread.id, it.isNotBlank())
                                     },
                                     maxLines = 4,
                                     keyboardOptions = KeyboardOptions(
@@ -896,6 +903,7 @@ fun ChatScreen(
                     onReply = { vm.setReplyTo(msg) },
                     onPin = { vm.pinMessage(msg) },
                     onForward = { vm.openForwardDialog(msg) },
+                    onSaveToCloud = { vm.saveMessageToCloud(msg) },
                     onCopy = {
                         if (msg.text.isNotBlank()) {
                             clipboard.setText(AnnotatedString(msg.text))
@@ -981,6 +989,8 @@ private fun MessageItemView(
     onLongClick: () -> Unit,
     onOpenPhoto: (String) -> Unit,
     onVotePoll: (Long, Long) -> Unit,
+    onPollAddOption: (Long, String) -> Unit = { _, _ -> },
+    onPollLock: (Long) -> Unit = {},
     onToggleVoice: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenFile: (String, String) -> Unit,
@@ -1321,7 +1331,14 @@ private fun MessageItemView(
 
                     // Poll Card
                     msg.poll?.let { poll ->
-                        PollCardContent(poll, textColor, subColor, onVotePoll)
+                        PollCardContent(
+                            poll = poll,
+                            textColor = textColor,
+                            subColor = subColor,
+                            onVote = onVotePoll,
+                            onAddOption = { txt -> onPollAddOption(poll.pollId, txt) },
+                            onLock = { onPollLock(poll.pollId) },
+                        )
                     }
 
                     // Sleek optimistic media-sending indicator (no % text)
@@ -1432,8 +1449,12 @@ private fun PollCardContent(
     textColor: Color,
     subColor: Color,
     onVote: (Long, Long) -> Unit,
+    onAddOption: (String) -> Unit = {},
+    onLock: () -> Unit = {},
 ) {
     val totalVotes = poll.options.sumOf { it.votes }.coerceAtLeast(1L)
+    var adding by remember(poll.pollId) { mutableStateOf(false) }
+    var newOpt by remember(poll.pollId) { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = "📊 ${poll.question}",
@@ -1461,6 +1482,62 @@ private fun PollCardContent(
                     Spacer(Modifier.width(8.dp))
                     Text("${opt.votes} (${(pct * 100).toInt()}%)", color = subColor, style = MaterialTheme.typography.labelSmall)
                 }
+            }
+        }
+        if (adding) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BasicTextField(
+                    value = newOpt,
+                    onValueChange = { newOpt = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = textColor),
+                    cursorBrush = SolidColor(textColor),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedRectangle(8.dp))
+                        .background(Color.Black.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Text(
+                    text = "Thêm",
+                    color = textColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(Capsule())
+                        .background(Color.Black.copy(alpha = 0.24f))
+                        .clickable {
+                            if (newOpt.isNotBlank()) onAddOption(newOpt)
+                            newOpt = ""
+                            adding = false
+                        }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "+ Phương án",
+                    color = subColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(Capsule())
+                        .background(Color.Black.copy(alpha = 0.14f))
+                        .clickable { adding = true }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+                Text(
+                    text = "Khoá",
+                    color = subColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(Capsule())
+                        .background(Color.Black.copy(alpha = 0.14f))
+                        .clickable(onClick = onLock)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
             }
         }
     }
@@ -1533,6 +1610,7 @@ private fun MessageActionSheet(
     onReply: () -> Unit,
     onPin: () -> Unit,
     onForward: () -> Unit,
+    onSaveToCloud: () -> Unit = {},
     onCopy: () -> Unit,
     onRecall: () -> Unit,
     onDelete: () -> Unit,
@@ -1587,6 +1665,7 @@ private fun MessageActionSheet(
                 ActionOptionRow(Icons.AutoMirrored.Rounded.Reply, "Trả lời", colors.textPrimary, onReply)
                 ActionOptionRow(Icons.Rounded.PushPin, "Ghim tin nhắn", colors.accent, onPin)
                 ActionOptionRow(Icons.AutoMirrored.Rounded.Forward, "Chuyển tiếp", colors.textPrimary, onForward)
+                ActionOptionRow(Icons.Rounded.CloudUpload, "Lưu vào Cloud", colors.accent, onSaveToCloud)
                 if (msg.text.isNotBlank()) {
                     ActionOptionRow(Icons.Rounded.ContentCopy, "Sao chép nội dung", colors.textPrimary, onCopy)
                 }

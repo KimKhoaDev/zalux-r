@@ -686,6 +686,210 @@ pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCheckpointD
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTypingStart(
+    mut env: JNIEnv,
+    _cls: JClass,
+    thread_id: JString,
+) {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let _ = with_bridge(|b| b.typing_start(&tid));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTypingStop(
+    mut env: JNIEnv,
+    _cls: JClass,
+    thread_id: JString,
+) {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let _ = with_bridge(|b| b.typing_stop(&tid));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSaveToCloud<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    msg_id: JString<'a>,
+    cli_id: JString<'a>,
+    cloud_id: JString<'a>,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let mid = jstring_to_rust(&mut env, msg_id);
+    let cid = jstring_to_rust(&mut env, cli_id);
+    let cloud = jstring_to_rust(&mut env, cloud_id);
+    run_json(&mut env, |b| b.save_to_cloud(&tid, &mid, &cid, &cloud))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSendContactCard<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    contact_uid: JString<'a>,
+    phone: JString<'a>,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    let uid = jstring_to_rust(&mut env, contact_uid);
+    let ph = jstring_to_rust(&mut env, phone);
+    run_json(&mut env, |b| b.send_contact_card(&tid, &uid, &ph))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePollDetail<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    poll_id: jlong,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.poll_detail(poll_id))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePollAddOption<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    poll_id: jlong,
+    option_text: JString<'a>,
+) -> JString<'a> {
+    let text = jstring_to_rust(&mut env, option_text);
+    run_json(&mut env, |b| b.poll_add_option(poll_id, &text))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePollLock<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    poll_id: jlong,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.poll_lock(poll_id))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTodoList<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+) -> JString<'a> {
+    run_json(&mut env, |b| b.todo_list())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTodoCreate<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    content: JString<'a>,
+    due_ms: jlong,
+    thread_id: JString<'a>,
+) -> JString<'a> {
+    let c = jstring_to_rust(&mut env, content);
+    let tid = jstring_to_rust(&mut env, thread_id);
+    run_json(&mut env, |b| b.todo_create(&c, due_ms, &tid))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTodoUpdateStatus<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    id: JString<'a>,
+    done: jboolean,
+) -> JString<'a> {
+    let i = jstring_to_rust(&mut env, id);
+    run_json(&mut env, |b| b.todo_update_status(&i, done == JNI_TRUE))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeTodoDelete<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    id: JString<'a>,
+) -> JString<'a> {
+    let i = jstring_to_rust(&mut env, id);
+    run_json(&mut env, |b| b.todo_delete(&i))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeSetMuteTimed<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    thread_id: JString<'a>,
+    action: jlong,
+    duration_secs: jlong,
+) -> JString<'a> {
+    let tid = jstring_to_rust(&mut env, thread_id);
+    run_json(&mut env, |b| b.set_mute_timed(&tid, action, duration_secs))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeCreateGroup<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    name: JString<'a>,
+    members_json: JString<'a>,
+) -> JString<'a> {
+    let n = jstring_to_rust(&mut env, name);
+    let m = jstring_to_rust(&mut env, members_json);
+    run_json(&mut env, |b| b.create_group(&n, &m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeRenameGroup<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    name: JString<'a>,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    let n = jstring_to_rust(&mut env, name);
+    run_json(&mut env, |b| b.rename_group(&gid, &n))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGroupInviteMembers<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    members_json: JString<'a>,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    let m = jstring_to_rust(&mut env, members_json);
+    run_json(&mut env, |b| b.group_invite_members(&gid, &m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGroupRemoveMembers<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    members_json: JString<'a>,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    let m = jstring_to_rust(&mut env, members_json);
+    run_json(&mut env, |b| b.group_remove_members(&gid, &m))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGroupLeave<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    silent: jboolean,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    run_json(&mut env, |b| b.group_leave(&gid, silent == JNI_TRUE))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativeGroupLink<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    group_id: JString<'a>,
+    action: JString<'a>,
+) -> JString<'a> {
+    let gid = jstring_to_rust(&mut env, group_id);
+    let act = jstring_to_rust(&mut env, action);
+    run_json(&mut env, |b| b.group_link(&gid, &act))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_zalux_android_bridge_ZaloBridge_nativePushCallAudio<'a>(
     env: JNIEnv<'a>,
     _cls: JClass<'a>,

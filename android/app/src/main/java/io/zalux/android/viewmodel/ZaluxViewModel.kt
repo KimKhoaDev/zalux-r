@@ -90,6 +90,13 @@ data class ZaluxUiState(
     val groupInfoDialog: GroupInfoData? = null,
     val userProfileDialog: UserProfileData? = null,
     val createPollOpen: Boolean = false,
+    val todoDialogOpen: Boolean = false,
+    val todos: List<io.zalux.android.model.TodoItem> = emptyList(),
+    val todosLoading: Boolean = false,
+    val contactCardOpen: Boolean = false,
+    val createGroupOpen: Boolean = false,
+    val groupInviteLink: String = "",
+    val muteDialogThread: ThreadItem? = null,
     val friends: List<FriendItem> = emptyList(),
     val friendRequests: List<FriendRequestItem> = emptyList(),
     val phoneLookupResult: UserProfileData? = null,
@@ -2181,6 +2188,338 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             NotificationHelper.startCallRinging(app, overlay, _state.value.settings)
         } else {
             NotificationHelper.stopCallRinging(app)
+        }
+    }
+
+    private var lastTypingSentMs: Long = 0L
+
+    fun notifyTyping(threadId: String, typing: Boolean) {
+        if (_state.value.demoMode || threadId.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (typing && now - lastTypingSentMs < 3500L) return
+        lastTypingSentMs = if (typing) now else 0L
+        viewModelScope.launch(Dispatchers.IO) {
+            if (typing) ZaloBridge.nativeTypingStart(threadId) else ZaloBridge.nativeTypingStop(threadId)
+        }
+    }
+
+    fun saveMessageToCloud(msg: MessageItem) {
+        val tid = _state.value.selectedThreadId ?: return
+        _state.update { it.copy(actionMessage = null) }
+        if (_state.value.demoMode) {
+            showToast("Đã lưu vào Cloud (Demo)")
+            return
+        }
+        val cloudId = _state.value.threads.firstOrNull { it.cloud }?.id
+            ?: _state.value.me.uid
+        if (cloudId.isBlank() || msg.msgId.isBlank() || msg.cliId.isBlank()) {
+            showToast("Không xác định được Cloud hoặc ID tin nhắn")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSaveToCloud(tid, msg.msgId, msg.cliId, cloudId))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã lưu vào Cloud của tôi" else "Lưu Cloud thất bại: $err")
+        }
+    }
+
+    fun openContactCardPicker(open: Boolean) {
+        _state.update { it.copy(contactCardOpen = open) }
+        if (open && _state.value.friends.isEmpty() && !_state.value.demoMode) {
+            loadFriends(false)
+        }
+    }
+
+    fun sendContactCard(friend: FriendItem) {
+        val tid = _state.value.selectedThreadId ?: return
+        _state.update { it.copy(contactCardOpen = false) }
+        if (_state.value.demoMode) {
+            showToast("Đã gửi danh thiếp ${friend.name} (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSendContactCard(tid, friend.uid, ""))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã gửi danh thiếp ${friend.name}" else "Gửi danh thiếp lỗi: $err")
+        }
+    }
+
+    fun pollAddOption(pollId: Long, optionText: String) {
+        val clean = optionText.trim()
+        if (clean.isEmpty()) return
+        if (_state.value.demoMode) {
+            showToast("Đã thêm phương án (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativePollAddOption(pollId, clean))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã thêm phương án mới" else "Thêm phương án lỗi: $err")
+            if (ok) _state.value.selectedThreadId?.let { openThread(it) }
+        }
+    }
+
+    fun pollLock(pollId: Long) {
+        if (_state.value.demoMode) {
+            showToast("Đã khoá bình chọn (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativePollLock(pollId))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã khoá bình chọn" else "Khoá bình chọn lỗi: $err")
+        }
+    }
+
+    fun openTodoDialog(open: Boolean) {
+        _state.update { it.copy(todoDialogOpen = open) }
+        if (open) loadTodos()
+    }
+
+    fun loadTodos() {
+        if (_state.value.demoMode) {
+            if (_state.value.todos.isEmpty()) {
+                _state.update {
+                    it.copy(
+                        todos = listOf(
+                            io.zalux.android.model.TodoItem("d1", "Kiểm tra bản v2.6.0", false),
+                            io.zalux.android.model.TodoItem("d2", "Thiết kế lại Liquid Glass", true),
+                        ),
+                    )
+                }
+            }
+            return
+        }
+        _state.update { it.copy(todosLoading = true) }
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeTodoList())
+                val arr = obj.optJSONArray("data") ?: obj.optJSONObject("data")?.optJSONArray("items")
+                if (arr == null) emptyList() else buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id", o.optString("todoId", ""))
+                        val content = o.optString("content", o.optString("title", ""))
+                        if (id.isNotBlank() && content.isNotBlank()) {
+                            val status = o.optInt("status", 0)
+                            add(
+                                io.zalux.android.model.TodoItem(
+                                    id = id,
+                                    content = content,
+                                    done = status == 2 || o.optBoolean("done", false),
+                                    dueMs = o.optLong("dueDate", 0L),
+                                    threadId = o.optString("threadId", ""),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            _state.update { it.copy(todos = items, todosLoading = false) }
+        }
+    }
+
+    fun createTodo(content: String) {
+        val clean = content.trim()
+        if (clean.isEmpty()) return
+        if (_state.value.demoMode) {
+            val item = io.zalux.android.model.TodoItem("local-${System.currentTimeMillis()}", clean, false)
+            _state.update { it.copy(todos = listOf(item) + it.todos) }
+            showToast("Đã thêm việc cần làm")
+            return
+        }
+        viewModelScope.launch {
+            val tid = _state.value.selectedThreadId ?: ""
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeTodoCreate(clean, -1L, tid))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            if (ok) {
+                showToast("Đã thêm việc cần làm")
+                loadTodos()
+            } else {
+                showToast("Thêm việc lỗi: $err")
+            }
+        }
+    }
+
+    fun toggleTodo(item: io.zalux.android.model.TodoItem) {
+        val nextDone = !item.done
+        _state.update { cur ->
+            cur.copy(todos = cur.todos.map { if (it.id == item.id) it.copy(done = nextDone) else it })
+        }
+        if (_state.value.demoMode) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ZaloBridge.nativeTodoUpdateStatus(item.id, nextDone)
+        }
+    }
+
+    fun deleteTodo(item: io.zalux.android.model.TodoItem) {
+        _state.update { cur -> cur.copy(todos = cur.todos.filterNot { it.id == item.id }) }
+        if (_state.value.demoMode) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ZaloBridge.nativeTodoDelete(item.id)
+        }
+    }
+
+    fun openMuteDialog(thread: ThreadItem?) {
+        _state.update { it.copy(muteDialogThread = thread) }
+    }
+
+    fun setMuteTimed(threadId: String, durationSecs: Long) {
+        val action = if (durationSecs == 0L) 3L else 1L
+        val muted = durationSecs != 0L
+        _state.update { cur ->
+            cur.copy(
+                muteDialogThread = null,
+                threads = cur.threads.map { if (it.id == threadId) it.copy(muted = muted) else it },
+            )
+        }
+        if (_state.value.demoMode) {
+            showToast(if (muted) "Đã tắt thông báo (Demo)" else "Đã bật thông báo (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeSetMuteTimed(threadId, action, durationSecs))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            if (!ok) showToast("Đổi thông báo lỗi: $err")
+            else showToast(if (muted) "Đã tắt thông báo" else "Đã bật thông báo")
+        }
+    }
+
+    fun openCreateGroup(open: Boolean) {
+        _state.update { it.copy(createGroupOpen = open) }
+        if (open && _state.value.friends.isEmpty() && !_state.value.demoMode) {
+            loadFriends(false)
+        }
+    }
+
+    fun createGroup(name: String, memberUids: List<String>) {
+        val clean = name.trim()
+        if (clean.isEmpty() || memberUids.isEmpty()) {
+            showToast("Nhập tên nhóm và chọn thành viên")
+            return
+        }
+        _state.update { it.copy(createGroupOpen = false) }
+        if (_state.value.demoMode) {
+            showToast("Đã tạo nhóm \"$clean\" (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val membersJson = JSONArray(memberUids).toString()
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeCreateGroup(clean, membersJson))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã tạo nhóm \"$clean\"" else "Tạo nhóm lỗi: $err")
+            if (ok) refreshThreads()
+        }
+    }
+
+    fun renameGroup(groupId: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        if (_state.value.demoMode) {
+            showToast("Đã đổi tên nhóm (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeRenameGroup(groupId, clean))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã đổi tên nhóm thành \"$clean\"" else "Đổi tên lỗi: $err")
+            if (ok) {
+                _state.update { cur ->
+                    cur.copy(
+                        threads = cur.threads.map { if (it.id == groupId) it.copy(name = clean) else it },
+                        groupInfoDialog = cur.groupInfoDialog?.let { if (it.id == groupId) it.copy(name = clean) else it },
+                    )
+                }
+            }
+        }
+    }
+
+    fun inviteGroupMembers(groupId: String, memberUids: List<String>) {
+        if (memberUids.isEmpty() || _state.value.demoMode) return
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGroupInviteMembers(groupId, JSONArray(memberUids).toString()))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã thêm thành viên vào nhóm" else "Thêm thành viên lỗi: $err")
+        }
+    }
+
+    fun removeGroupMember(groupId: String, uid: String) {
+        if (_state.value.demoMode) return
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGroupRemoveMembers(groupId, JSONArray(listOf(uid)).toString()))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã mời thành viên ra khỏi nhóm" else "Xoá thành viên lỗi: $err")
+            if (ok) {
+                _state.update { cur ->
+                    cur.copy(
+                        groupInfoDialog = cur.groupInfoDialog?.let { g ->
+                            if (g.id == groupId) g.copy(members = g.members.filterNot { it.uid == uid }) else g
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    fun leaveGroup(groupId: String) {
+        _state.update { it.copy(groupInfoDialog = null) }
+        if (_state.value.demoMode) {
+            showToast("Đã rời nhóm (Demo)")
+            return
+        }
+        viewModelScope.launch {
+            val (ok, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGroupLeave(groupId, false))
+                obj.optBoolean("ok", false) to obj.optString("error", "")
+            }
+            showToast(if (ok) "Đã rời nhóm" else "Rời nhóm lỗi: $err")
+            if (ok) {
+                _state.update { cur ->
+                    cur.copy(
+                        selectedThreadId = if (cur.selectedThreadId == groupId) null else cur.selectedThreadId,
+                        threads = cur.threads.filterNot { it.id == groupId },
+                    )
+                }
+            }
+        }
+    }
+
+    fun fetchGroupLink(groupId: String, action: String = "detail") {
+        if (_state.value.demoMode) {
+            _state.update { it.copy(groupInviteLink = "https://zalo.me/g/demo123456") }
+            return
+        }
+        viewModelScope.launch {
+            val (ok, link, err) = withContext(Dispatchers.IO) {
+                val obj = parseObj(ZaloBridge.nativeGroupLink(groupId, action))
+                Triple(obj.optBoolean("ok", false), obj.optString("link", ""), obj.optString("error", ""))
+            }
+            if (ok) {
+                _state.update { it.copy(groupInviteLink = link) }
+                showToast(if (action == "disable") "Đã tắt link tham gia" else "Đã cập nhật link nhóm")
+            } else {
+                showToast("Lỗi link nhóm: $err")
+            }
         }
     }
 

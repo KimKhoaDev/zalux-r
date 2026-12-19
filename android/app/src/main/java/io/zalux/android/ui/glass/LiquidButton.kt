@@ -29,6 +29,8 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -85,11 +87,18 @@ fun LiquidButton(
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { Capsule() },
+                highlight = { Highlight.Default.copy(alpha = 0.72f) },
+                shadow = {
+                    Shadow(
+                        radius = 8.dp,
+                        color = Color.Black.copy(alpha = if (isDarkTheme) 0.28f else 0.10f),
+                    )
+                },
                 effects = {
                     vibrancy()
-                    blur(2f.dp.toPx())
+                    blur(4f.dp.toPx())
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        lens(12f.dp.toPx(), 24f.dp.toPx())
+                        lens(12f.dp.toPx(), 20f.dp.toPx(), chromaticAberration = true)
                     }
                 },
                 layerBlock = if (isInteractive) {
@@ -106,22 +115,22 @@ fun LiquidButton(
                 onDrawSurface = {
                     if (tint.isSpecified) {
                         drawRect(tint, blendMode = BlendMode.Hue)
-                        drawRect(tint.copy(alpha = 0.78f))
+                        drawRect(tint.copy(alpha = 0.68f))
                     } else if (surfaceColor.isSpecified) {
                         drawRect(surfaceColor)
                     } else {
-                        drawRect(resolvedSurface)
+                        drawRect(resolvedSurface.copy(alpha = if (isDarkTheme) 0.26f else 0.56f))
                     }
                 },
             )
+            .then(if (isInteractive) interactiveHighlight.modifier else Modifier)
+            .then(interactiveHighlight.drawHighlightModifier)
             .clickable(
                 interactionSource = null,
                 indication = if (isInteractive) null else LocalIndication.current,
                 role = Role.Button,
                 onClick = onClick,
             )
-            .then(if (isInteractive) interactiveHighlight.modifier else Modifier)
-            .then(interactiveHighlight.drawHighlightModifier)
             .height(height)
             .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

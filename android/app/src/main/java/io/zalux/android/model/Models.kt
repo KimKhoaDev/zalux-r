@@ -208,6 +208,15 @@ data class SearchMessageResult(
 )
 
 @Immutable
+data class TodoItem(
+    val id: String,
+    val content: String,
+    val done: Boolean,
+    val dueMs: Long = 0L,
+    val threadId: String = "",
+)
+
+@Immutable
 data class GroupMemberItem(
     val uid: String,
     val name: String,

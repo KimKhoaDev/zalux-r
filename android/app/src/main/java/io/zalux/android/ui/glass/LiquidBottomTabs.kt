@@ -65,26 +65,26 @@ fun LiquidBottomTabs(
     val density = LocalDensity.current
 
     val containerColor = if (isDarkTheme) {
-        Color(0xFF141D2E).copy(alpha = if (liveGlass) 0.60f else 0.90f)
+        Color(0xFF101829).copy(alpha = if (liveGlass) 0.36f else 0.90f)
     } else {
-        Color(0xFFF9FBFF).copy(alpha = if (liveGlass) 0.72f else 0.94f)
+        Color(0xFFFFFFFF).copy(alpha = if (liveGlass) 0.46f else 0.94f)
     }
     val pillFill = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.14f)
+        Color.White.copy(alpha = 0.16f)
     } else {
-        Color(0xFF0068FF).copy(alpha = 0.11f)
+        Color(0xFF0068FF).copy(alpha = 0.12f)
     }
     val pillBorder = if (isDarkTheme) {
-        Color.White.copy(alpha = 0.20f)
+        Color.White.copy(alpha = 0.30f)
     } else {
-        Color(0xFF0068FF).copy(alpha = 0.22f)
+        Color.White.copy(alpha = 0.85f)
     }
 
     val pillPos = remember { Animatable(idx.toFloat()) }
     LaunchedEffect(idx) {
         pillPos.animateTo(
             targetValue = idx.toFloat(),
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 580f),
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
         )
     }
 
@@ -97,18 +97,18 @@ fun LiquidBottomTabs(
                     Modifier.drawBackdrop(
                         backdrop = backdrop,
                         shape = { Capsule() },
-                        highlight = { Highlight.Default.copy(alpha = 0.62f) },
+                        highlight = { Highlight.Default.copy(alpha = 0.82f) },
                         shadow = {
                             Shadow(
-                                radius = 14.dp,
-                                color = Color.Black.copy(alpha = if (isDarkTheme) 0.36f else 0.14f),
+                                radius = 16.dp,
+                                color = Color.Black.copy(alpha = if (isDarkTheme) 0.42f else 0.16f),
                             )
                         },
                         effects = {
                             vibrancy()
-                            blur(12.dp.toPx())
+                            blur(10.dp.toPx())
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                lens(12.dp.toPx(), 18.dp.toPx())
+                                lens(14.dp.toPx(), 22.dp.toPx(), chromaticAberration = true)
                             }
                         },
                         onDrawSurface = { drawRect(containerColor) },
@@ -151,7 +151,7 @@ fun LiquidBottomTabs(
         val tabWidthDp = maxWidth / count
         val tabWidthPx = innerWidthPx / count
 
-        // Smooth active pill indicator behind tabs
+        // Smooth active kyant0-style pill indicator behind tabs
         Box(
             modifier = Modifier
                 .graphicsLayer {
@@ -161,7 +161,7 @@ fun LiquidBottomTabs(
                 .size(tabWidthDp, height - 8.dp)
                 .clip(Capsule())
                 .background(pillFill)
-                .border(0.6.dp, pillBorder, Capsule()),
+                .border(0.85.dp, pillBorder, Capsule()),
         )
 
         // Single clean tab row

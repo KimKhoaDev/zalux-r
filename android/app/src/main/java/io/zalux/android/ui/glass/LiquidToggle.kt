@@ -114,8 +114,12 @@ fun LiquidToggle(
                 if (didDrag) {
                     val target = targetValue >= 0.5f
                     onSelect(target)
+                    animateToValue(if (target) 1f else 0f)
+                } else {
+                    val next = !selected()
+                    onSelect(next)
+                    animateToValue(if (next) 1f else 0f)
                 }
-                animateToValue(if (targetValue >= 0.5f) 1f else 0f)
             },
             onDrag = { _, dragAmount ->
                 didDrag = true
