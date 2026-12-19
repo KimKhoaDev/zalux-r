@@ -510,6 +510,18 @@ private fun ThreadRowItem(
                             modifier = Modifier.size(14.dp),
                         )
                     }
+                    if (thread.unread > 0 && thread.last.contains("@")) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.accent)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("@", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     if (thread.unread > 0) {
                         Spacer(Modifier.width(8.dp))
                         Box(

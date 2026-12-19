@@ -326,6 +326,12 @@ fun SettingsScreen(
                                 SettingsHairline()
 
                                 ChipGroup(
+                                    label = "Màu chủ đạo",
+                                    options = io.zalux.android.ui.theme.zaluxAccentPresets.mapIndexed { idx, (name, _) -> idx to name },
+                                    isSelected = { settings.accentColorIndex == it },
+                                    onSelect = { idx -> onUpdateSettings { it.copy(accentColorIndex = idx) } },
+                                )
+                                ChipGroup(
                                     label = "Chủ đề",
                                     options = listOf(
                                         ThemePref.Auto to "Tự động",
@@ -402,6 +408,18 @@ fun SettingsScreen(
                                     checked = settings.showHiddenChats,
                                     onCheckedChange = { v -> onUpdateSettings { it.copy(showHiddenChats = v) } },
                                 )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Nút chọn Emoji",
+                                    checked = settings.showEmojiButton,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(showEmojiButton = v) } },
+                                )
+                                SettingsHairline()
+                                SwitchRow(
+                                    title = "Trả lời nhanh (Đồng hồ)",
+                                    checked = settings.showQuickReplies,
+                                    onCheckedChange = { v -> onUpdateSettings { it.copy(showQuickReplies = v) } },
+                                )
                             }
                         }
                     }
@@ -446,6 +464,17 @@ fun SettingsScreen(
                                             icon = Icons.Rounded.CleaningServices,
                                             label = "Dọn RAM",
                                             onClick = onShrinkRam,
+                                        )
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Storage,
+                                            label = "Xoá cache ảnh & tệp",
+                                            onClick = {
+                                                io.zalux.android.bridge.PhotoCache.clear()
+                                                runCatching {
+                                                    java.io.File(context.cacheDir, "zalux_downloads").deleteRecursively()
+                                                }
+                                                onShrinkRam()
+                                            },
                                         )
                                     }
                                 }

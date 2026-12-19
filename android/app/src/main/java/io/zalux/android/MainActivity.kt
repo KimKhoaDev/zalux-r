@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
             ZaluxTheme(
                 themePref = state.settings.themePref,
                 isWatch = dp.isWatch,
+                accentColorIndex = state.settings.accentColorIndex,
             ) {
                 ZaluxRootScreen(
                     state = state,

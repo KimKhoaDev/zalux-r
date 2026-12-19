@@ -287,11 +287,15 @@ data class MeProfile(
 @Immutable
 data class UiSettings(
     val themePref: ThemePref = ThemePref.Auto,
+    val accentColorIndex: Int = 0,
     val watchModePref: WatchModePref = WatchModePref.Auto,
     val roundInsetPref: RoundInsetPref = RoundInsetPref.Auto,
     val liquidGlassEnabled: Boolean = true,
     val messageFontScale: Float = 1.0f,
     val sendOnEnter: Boolean = true,
+    val showEmojiButton: Boolean = true,
+    val showQuickReplies: Boolean = true,
+    val showLinkHighlight: Boolean = true,
     val showHiddenChats: Boolean = false,
     val displaySeen: Boolean? = null,
     val hideTyping: Boolean = false,

@@ -123,6 +123,13 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var lastSyncThreadReloadMs: Long = 0L
     private var seenFirstSyncChunk: Boolean = false
+    private val chatDrafts = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun getDraft(threadId: String): String = chatDrafts[threadId] ?: ""
+
+    fun setDraft(threadId: String, text: String) {
+        if (text.isEmpty()) chatDrafts.remove(threadId) else chatDrafts[threadId] = text
+    }
 
     @Volatile
     private var appInForeground: Boolean = true
@@ -161,6 +168,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             themePref = runCatching {
                 ThemePref.valueOf(prefs.getString("theme_pref", ThemePref.Auto.name)!!)
             }.getOrDefault(ThemePref.Auto),
+            accentColorIndex = prefs.getInt("accent_color_idx", 0),
             watchModePref = runCatching {
                 WatchModePref.valueOf(prefs.getString("watch_pref", WatchModePref.Auto.name)!!)
             }.getOrDefault(WatchModePref.Auto),
@@ -175,6 +183,9 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             showHiddenChats = prefs.getBoolean("show_hidden", false),
             messageFontScale = prefs.getFloat("msg_font_scale", 1.0f),
             sendOnEnter = prefs.getBoolean("send_on_enter", true),
+            showEmojiButton = prefs.getBoolean("show_emoji_btn", true),
+            showQuickReplies = prefs.getBoolean("show_quick_replies", true),
+            showLinkHighlight = prefs.getBoolean("show_link_highlight", true),
             notificationsEnabled = prefs.getBoolean("notif_enabled", true),
             notifyHidePreview = prefs.getBoolean("notify_hide_preview", false),
             messageSoundEnabled = prefs.getBoolean("msg_sound_enabled", true),
@@ -189,12 +200,16 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
     private fun saveSettings(s: UiSettings) {
         prefs.edit()
             .putString("theme_pref", s.themePref.name)
+            .putInt("accent_color_idx", s.accentColorIndex)
             .putString("watch_pref", s.watchModePref.name)
             .putString("round_pref", s.roundInsetPref.name)
             .putBoolean("liquid_glass", s.liquidGlassEnabled)
             .putBoolean("show_hidden", s.showHiddenChats)
             .putFloat("msg_font_scale", s.messageFontScale)
             .putBoolean("send_on_enter", s.sendOnEnter)
+            .putBoolean("show_emoji_btn", s.showEmojiButton)
+            .putBoolean("show_quick_replies", s.showQuickReplies)
+            .putBoolean("show_link_highlight", s.showLinkHighlight)
             .putBoolean("notif_enabled", s.notificationsEnabled)
             .putBoolean("notify_hide_preview", s.notifyHidePreview)
             .putBoolean("msg_sound_enabled", s.messageSoundEnabled)

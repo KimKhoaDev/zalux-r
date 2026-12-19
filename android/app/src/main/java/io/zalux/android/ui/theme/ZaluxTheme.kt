@@ -136,19 +136,37 @@ private fun zaluxTypography(isWatch: Boolean): Typography {
     )
 }
 
+val zaluxAccentPresets: List<Pair<String, Color>> = listOf(
+    "Xanh Zalo" to Color(0xFF1A8CFF),
+    "Tím" to Color(0xFF8B5CF6),
+    "Ngọc" to Color(0xFF10B981),
+    "Hồng" to Color(0xFFF43F5E),
+    "Cam" to Color(0xFFF97316),
+    "Cyan" to Color(0xFF06B6D4),
+)
+
 @Composable
 fun ZaluxTheme(
     themePref: ThemePref,
     isWatch: Boolean,
+    accentColorIndex: Int = 0,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val colors = when (themePref) {
+    val baseColors = when (themePref) {
         ThemePref.Auto -> if (systemDark) darkZaluxColors(pureOled = isWatch) else lightZaluxColors()
         ThemePref.Dark -> darkZaluxColors(pureOled = false)
         ThemePref.PureOled -> darkZaluxColors(pureOled = true)
         ThemePref.Light -> lightZaluxColors()
     }
+    val chosenAccent = zaluxAccentPresets.getOrNull(accentColorIndex)?.second
+    val colors = if (chosenAccent != null && accentColorIndex != 0) {
+        baseColors.copy(
+            accent = chosenAccent,
+            accentSoft = chosenAccent.copy(alpha = if (baseColors.isDark) 0.28f else 0.18f),
+            bubbleMe = chosenAccent,
+        )
+    } else baseColors
 
     val m3Scheme = if (colors.isDark) {
         darkColorScheme(

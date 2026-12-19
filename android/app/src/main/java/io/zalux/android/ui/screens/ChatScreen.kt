@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -194,8 +195,9 @@ fun ChatScreen(
     val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
 
-    // Local composer text & inline voice recorder state
-    var composerText by remember(thread.id) { mutableStateOf("") }
+    // Local composer text (draft-persisted per thread) & inline voice recorder state
+    var composerText by remember(thread.id) { mutableStateOf(vm.getDraft(thread.id)) }
+    var showEmojiBar by remember(thread.id) { mutableStateOf(false) }
     var pinnedExpanded by remember(thread.id) { mutableStateOf(false) }
 
     val voiceRecorder = remember { VoiceRecorder() }
@@ -597,7 +599,35 @@ fun ChatScreen(
                     }
                 }
 
-                if (dp.isWatch && !isRecordingVoice) {
+                if (showEmojiBar && !isRecordingVoice) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .clip(RoundedRectangle(14.dp))
+                            .background(colors.glassElevated)
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        zaluxAllReactions.forEach { r ->
+                            Text(
+                                text = r.emoji,
+                                fontSize = 20.sp,
+                                modifier = Modifier
+                                    .clickable {
+                                        val next = composerText + r.emoji
+                                        composerText = next
+                                        vm.setDraft(thread.id, next)
+                                    }
+                                    .padding(horizontal = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (dp.isWatch && state.settings.showQuickReplies && !isRecordingVoice) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -738,7 +768,10 @@ fun ChatScreen(
                                 }
                                 BasicTextField(
                                     value = composerText,
-                                    onValueChange = { composerText = it },
+                                    onValueChange = {
+                                        composerText = it
+                                        vm.setDraft(thread.id, it)
+                                    },
                                     maxLines = 4,
                                     keyboardOptions = KeyboardOptions(
                                         imeAction = if (state.settings.sendOnEnter) ImeAction.Send else ImeAction.Default,
@@ -748,6 +781,8 @@ fun ChatScreen(
                                             if (composerText.isNotBlank()) {
                                                 val txt = composerText
                                                 composerText = ""
+                                                vm.setDraft(thread.id, "")
+                                                showEmojiBar = false
                                                 vm.sendText(txt)
                                             }
                                         },
@@ -758,6 +793,17 @@ fun ChatScreen(
                                 )
                             }
 
+                            if (!dp.isWatch && state.settings.showEmojiButton) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showEmojiBar = !showEmojiBar },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (showEmojiBar) "⌨️" else "😊", fontSize = 18.sp)
+                                }
+                            }
                             if (composerText.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
@@ -767,6 +813,8 @@ fun ChatScreen(
                                         .clickable {
                                             val txt = composerText
                                             composerText = ""
+                                            vm.setDraft(thread.id, "")
+                                            showEmojiBar = false
                                             vm.sendText(txt)
                                         },
                                     contentAlignment = Alignment.Center,
@@ -1819,6 +1867,7 @@ private fun PhotoLightboxOverlay(
     onClose: () -> Unit,
 ) {
     var scale by remember { mutableStateOf(1f) }
+    var rotation by remember { mutableStateOf(0f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(
         onDismissRequest = onClose,
@@ -1869,6 +1918,7 @@ private fun PhotoLightboxOverlay(
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
+                        rotationZ = rotation
                         translationX = offset.x
                         translationY = offset.y
                     },
@@ -1880,6 +1930,14 @@ private fun PhotoLightboxOverlay(
                     .padding(top = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                LiquidButton(
+                    onClick = { rotation = (rotation + 90f) % 360f },
+                    backdrop = backdrop,
+                    glassEnabled = glassEnabled,
+                    isDarkTheme = true,
+                ) {
+                    Text("↻", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
                 LiquidButton(
                     onClick = onSave,
                     backdrop = backdrop,
