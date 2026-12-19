@@ -793,7 +793,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             fromMe = true,
             sender = _state.value.me.name.ifBlank { "Bạn" },
             senderUid = _state.value.me.uid,
-            text = if (isPhoto) "Đang gửi ảnh..." else "Đang gửi tệp...",
+            text = "",
             ts = System.currentTimeMillis(),
             msgType = if (isPhoto) "chat.photo" else "chat.file",
             kind = if (isPhoto) "photo" else "file",
@@ -830,7 +830,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
             fromMe = true,
             sender = _state.value.me.name.ifBlank { "Bạn" },
             senderUid = _state.value.me.uid,
-            text = "Đang gửi ghi âm...",
+            text = "",
             ts = System.currentTimeMillis(),
             msgType = "chat.voice",
             kind = "voice",
@@ -902,7 +902,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
         return runCatching {
             cr.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+                    input.copyTo(output, bufferSize = 128 * 1024)
                 }
             } ?: return null
             outFile.absolutePath
@@ -960,7 +960,7 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
                             if (code !in 200..299) error("HTTP $code")
                             conn.inputStream.use { input ->
                                 tmp.outputStream().use { output ->
-                                    input.copyTo(output, bufferSize = 64 * 1024)
+                                    input.copyTo(output, bufferSize = 128 * 1024)
                                 }
                             }
                         } finally {

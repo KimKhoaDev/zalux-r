@@ -1252,6 +1252,33 @@ private fun MessageItemView(
                         PollCardContent(poll, textColor, subColor, onVotePoll)
                     }
 
+                    // Sleek optimistic media-sending indicator (no % text)
+                    if (msg.sending && msg.photoUrl.isBlank() && msg.fileUrl.isBlank() &&
+                        msg.kind in setOf("photo", "file", "voice")
+                    ) {
+                        val icon = when (msg.kind) {
+                            "photo" -> Icons.Rounded.Image
+                            "voice" -> Icons.Rounded.Mic
+                            else -> Icons.Rounded.InsertDriveFile
+                        }
+                        val label = when (msg.kind) {
+                            "photo" -> "Đang gửi ảnh"
+                            "voice" -> "Đang gửi ghi âm"
+                            else -> "Đang gửi tệp"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedRectangle(12.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, tint = textColor, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(label, color = textColor, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        }
+                    }
+
                     // Text body with auto-detected & highlighted links (hide placeholder labels like [Hình ảnh]/[Ảnh]/[Tệp])
                     if (msg.text.isNotBlank() && msg.kind != "call" && !isMediaPlaceholderText(msg)) {
                         val linkColor = if (msg.fromMe) Color(0xFFB3E5FC) else colors.accent
@@ -1267,16 +1294,29 @@ private fun MessageItemView(
                         )
                     }
 
-                    // Time + sending status
+                    // Time + sleek sending dot (no hourglass emoji, no %)
                     if (msg.ts > 0L) {
                         val clock = remember(msg.ts) { formatClockOnly(msg.ts) }
-                        Text(
-                            text = if (msg.sending) "⏳ $clock" else clock,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            color = subColor,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.align(Alignment.End),
-                        )
+                        ) {
+                            if (msg.sending) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(subColor),
+                                )
+                            }
+                            Text(
+                                text = clock,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                color = subColor,
+                            )
+                        }
                     }
                 }
             }

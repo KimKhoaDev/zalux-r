@@ -113,16 +113,21 @@ fun ChatListScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = dp.horizontalPad,
-            end = dp.horizontalPad,
+            start = if (dp.isWatch) dp.horizontalPad else 0.dp,
+            end = if (dp.isWatch) dp.horizontalPad else 0.dp,
             top = topContentPadding,
             bottom = bottomContentPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 6.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (dp.isWatch) 4.dp else 0.dp),
     ) {
         item(key = "filter_header", contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (dp.isWatch) 0.dp else dp.horizontalPad,
+                        vertical = if (dp.isWatch) 4.dp else 8.dp,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -412,15 +417,24 @@ private fun ThreadRowItem(
     onLongClick: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
-    val fill = if (selected) colors.accentSoft.copy(alpha = 0.72f) else colors.glassSurface
-    val border = if (selected) colors.accent else colors.glassBorder
+    val avatarSz = if (dp.isWatch) 34.dp else 52.dp
+    val hPad = if (dp.isWatch) 8.dp else 16.dp
+    val bg = when {
+        selected -> colors.accentSoft.copy(alpha = 0.45f)
+        dp.isWatch -> colors.glassSurface
+        else -> Color.Transparent
+    }
+    val preview = remember(thread.last, thread.lastMine) {
+        val raw = thread.last.ifBlank { "Chưa có tin nhắn" }
+        if (thread.lastMine && !raw.startsWith("Bạn: ")) "Bạn: $raw" else raw
+    }
+    val timeLabel = remember(thread.lastTs) { formatShortTime(thread.lastTs) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedRectangle(if (dp.isWatch) 18.dp else 20.dp))
-            .background(fill)
-            .border(0.6.dp, border, RoundedRectangle(if (dp.isWatch) 18.dp else 20.dp))
+            .then(if (dp.isWatch) Modifier.clip(RoundedRectangle(16.dp)) else Modifier)
+            .background(bg)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -429,16 +443,19 @@ private fun ThreadRowItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (dp.isWatch) 10.dp else 12.dp, vertical = if (dp.isWatch) 9.dp else 11.dp),
+                .padding(
+                    horizontal = hPad,
+                    vertical = if (dp.isWatch) 8.dp else 11.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ZaluxAvatar(
                 name = thread.name,
                 avatarUrl = thread.avatar,
-                size = dp.avatarSize,
+                size = avatarSz,
                 isCloud = thread.cloud,
             )
-            Spacer(Modifier.width(if (dp.isWatch) 9.dp else 12.dp))
+            Spacer(Modifier.width(if (dp.isWatch) 9.dp else 13.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -451,16 +468,7 @@ private fun ThreadRowItem(
                             tint = colors.accent,
                             modifier = Modifier.size(13.dp),
                         )
-                        Spacer(Modifier.width(3.dp))
-                    }
-                    if (thread.muted) {
-                        Icon(
-                            Icons.Rounded.NotificationsOff,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
+                        Spacer(Modifier.width(4.dp))
                     }
                     Text(
                         text = thread.name,
@@ -471,20 +479,21 @@ private fun ThreadRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = formatShortTime(thread.lastTs),
+                        text = timeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (thread.unread > 0) colors.accent else colors.textSecondary,
+                        color = if (thread.unread > 0) colors.accent else colors.textSecondary.copy(alpha = 0.85f),
+                        fontWeight = if (thread.unread > 0) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = thread.last.ifBlank { "Chưa có tin nhắn" },
+                        text = preview,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (thread.unread > 0) colors.textPrimary else colors.textSecondary,
                         fontWeight = if (thread.unread > 0) FontWeight.Medium else FontWeight.Normal,
@@ -492,6 +501,15 @@ private fun ThreadRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (thread.muted) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = colors.textSecondary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                     if (thread.unread > 0) {
                         Spacer(Modifier.width(8.dp))
                         Box(
@@ -508,18 +526,18 @@ private fun ThreadRowItem(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                    } else if (!dp.isWatch) {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "Tuỳ chọn",
-                            tint = colors.textSecondary.copy(alpha = 0.7f),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable(onClick = onLongClick),
-                        )
                     }
                 }
             }
+        }
+        if (!dp.isWatch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = hPad + avatarSz + 13.dp, end = hPad)
+                    .height(0.5.dp)
+                    .background(colors.glassBorder.copy(alpha = 0.35f)),
+            )
         }
     }
 }
