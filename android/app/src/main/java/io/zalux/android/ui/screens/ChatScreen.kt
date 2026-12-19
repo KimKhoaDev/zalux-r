@@ -130,7 +130,49 @@ import io.zalux.android.viewmodel.ZaluxViewModel
 import java.util.Calendar
 import kotlin.math.abs
 
-private val reactionEmojis = listOf("❤️", "👍", "😂", "😮", "😢", "😡")
+private data class ZaluxReaction(val code: String, val emoji: String, val label: String)
+
+private val zaluxAllReactions = listOf(
+    ZaluxReaction("/-heart", "❤️", "Tim"),
+    ZaluxReaction("/-strong", "👍", "Like"),
+    ZaluxReaction(":>", "😂", "Haha"),
+    ZaluxReaction(":o", "😮", "Wow"),
+    ZaluxReaction(":-((", "😢", "Buồn"),
+    ZaluxReaction(":-h", "😡", "Phẫn nộ"),
+    ZaluxReaction(":))", "🤣", "Cười lăn"),
+    ZaluxReaction(":D", "😁", "Cười tươi"),
+    ZaluxReaction(":)", "🙂", "Mỉm cười"),
+    ZaluxReaction(";-)", "😉", "Nháy mắt"),
+    ZaluxReaction(":P", "😛", "Lè lưỡi"),
+    ZaluxReaction("B-)", "😎", "Ngầu"),
+    ZaluxReaction(":$", "😳", "Ngại"),
+    ZaluxReaction("x-)", "😍", "Mê mẩn"),
+    ZaluxReaction(":*", "😘", "Hôn"),
+    ZaluxReaction(":')", "🥹", "Rưng rưng"),
+    ZaluxReaction("/-showlove", "🥰", "Yêu thích"),
+    ZaluxReaction("/-loveu", "🤗", "Thương"),
+    ZaluxReaction("/-rose", "🌹", "Hoa hồng"),
+    ZaluxReaction("/-fade", "🥀", "Hoa héo"),
+    ZaluxReaction("/-beer", "🍺", "Bia"),
+    ZaluxReaction("/-coffee", "☕", "Cà phê"),
+    ZaluxReaction("/-cake", "🎂", "Bánh kem"),
+    ZaluxReaction("/-bd", "🎁", "Quà tặng"),
+    ZaluxReaction("/-ok", "👌", "OK"),
+    ZaluxReaction("/-thanks", "🙏", "Cảm ơn"),
+    ZaluxReaction(":handclap", "👏", "Vỗ tay"),
+    ZaluxReaction("/-v", "✌️", "Chiến thắng"),
+    ZaluxReaction("/-punch", "💪", "Cố lên"),
+    ZaluxReaction("/-share", "🤝", "Chia sẻ"),
+)
+
+private val zaluxQuickReactions = zaluxAllReactions.take(6)
+
+private val zaluxReactionMap: Map<String, String> = zaluxAllReactions.associate { it.code.trim() to it.emoji }
+
+private fun reactionDisplayEmoji(raw: String): String {
+    val key = raw.trim()
+    return zaluxReactionMap[key] ?: key
+}
 
 @Composable
 fun ChatScreen(
@@ -336,15 +378,23 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth().height(topHeaderHeight),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = if (dp.isWatch) 2.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (showBackButton) {
-                            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Quay lại", tint = colors.textPrimary)
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.size(if (dp.isWatch) 30.dp else 38.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    "Quay lại",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(if (dp.isWatch) 18.dp else 22.dp),
+                                )
                             }
                         } else {
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(if (dp.isWatch) 4.dp else 8.dp))
                         }
 
                         Row(
@@ -355,16 +405,19 @@ fun ChatScreen(
                                     if (thread.group) vm.openGroupInfo(thread.id)
                                     else if (!thread.cloud) vm.openUserProfile(thread.id)
                                 }
-                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                                .padding(
+                                    vertical = if (dp.isWatch) 2.dp else 4.dp,
+                                    horizontal = if (dp.isWatch) 2.dp else 4.dp,
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ZaluxAvatar(
                                 name = thread.name,
                                 avatarUrl = thread.avatar,
-                                size = if (dp.isWatch) 30.dp else 36.dp,
+                                size = if (dp.isWatch) 26.dp else 36.dp,
                                 isCloud = thread.cloud,
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(if (dp.isWatch) 5.dp else 8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = thread.name,
@@ -387,16 +440,26 @@ fun ChatScreen(
                         if (!thread.cloud && !thread.oa) {
                             IconButton(
                                 onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = false) },
-                                modifier = Modifier.size(if (dp.isWatch) 38.dp else 40.dp),
+                                modifier = Modifier.size(if (dp.isWatch) 42.dp else 40.dp),
                             ) {
-                                Icon(Icons.Rounded.Call, "Gọi thoại", tint = colors.accent, modifier = Modifier.size(if (dp.isWatch) 22.dp else 23.dp))
+                                Icon(
+                                    Icons.Rounded.Call,
+                                    "Gọi thoại",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(if (dp.isWatch) 25.dp else 23.dp),
+                                )
                             }
                             if (!dp.isWatch || !thread.group) {
                                 IconButton(
                                     onClick = { vm.callInvite(thread.id, thread.name, thread.group, video = true) },
-                                    modifier = Modifier.size(if (dp.isWatch) 38.dp else 40.dp),
+                                    modifier = Modifier.size(if (dp.isWatch) 42.dp else 40.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Videocam, "Gọi video", tint = colors.accent, modifier = Modifier.size(if (dp.isWatch) 23.dp else 25.dp))
+                                    Icon(
+                                        Icons.Rounded.Videocam,
+                                        "Gọi video",
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(if (dp.isWatch) 26.dp else 25.dp),
+                                    )
                                 }
                             }
                         }
@@ -1210,11 +1273,13 @@ private fun MessageItemView(
 @Composable
 private fun ReactionRow(msg: MessageItem) {
     val colors = LocalZaluxColors.current
+    val items = remember(msg.reactions) { msg.reactions.take(5) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.padding(top = 2.dp, start = 4.dp, end = 4.dp),
     ) {
-        msg.reactions.take(5).forEach { r ->
+        items.forEach { r ->
+            val icon = reactionDisplayEmoji(r.icon)
             Box(
                 modifier = Modifier
                     .clip(Capsule())
@@ -1222,8 +1287,8 @@ private fun ReactionRow(msg: MessageItem) {
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = if (r.count > 1) "${r.icon} ${r.count}" else r.icon,
-                    fontSize = 11.sp,
+                    text = if (r.count > 1) "$icon ${r.count}" else icon,
+                    fontSize = 12.sp,
                     color = colors.textPrimary,
                 )
             }
@@ -1343,6 +1408,7 @@ private fun MessageActionSheet(
     onDelete: () -> Unit,
 ) {
     val colors = LocalZaluxColors.current
+    var showAllEmojis by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
         FloatingGlassSurface(
             backdrop = backdrop,
@@ -1353,21 +1419,38 @@ private fun MessageActionSheet(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val displayList = if (showAllEmojis) zaluxAllReactions else zaluxQuickReactions
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    reactionEmojis.forEach { emoji ->
+                    displayList.forEach { r ->
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(colors.glassSurface)
-                                .clickable { onReact(emoji) },
+                                .clickable { onReact(r.code) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(emoji, fontSize = 18.sp)
+                            Text(r.emoji, fontSize = 19.sp)
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = 0.16f))
+                            .clickable { showAllEmojis = !showAllEmojis },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (showAllEmojis) "−" else "+",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accent,
+                        )
                     }
                 }
 

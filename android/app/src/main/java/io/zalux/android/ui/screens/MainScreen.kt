@@ -409,6 +409,11 @@ private fun HomeTabsStage(
                     onSyncFull = { vm.startSync(full = true) },
                     onSyncCancel = { vm.cancelSync() },
                     onCheckUpdate = { vm.checkForUpdates(manual = true) },
+                    onDownloadUpdate = { vm.downloadAndInstallUpdate() },
+                    updateInfo = state.updateInfo,
+                    updateChecking = state.updateChecking,
+                    updateDownloading = state.updateDownloading,
+                    updateProgress = state.updateProgress,
                     onShrinkRam = {
                         ZaloBridge.nativeShrinkMemory()
                         vm.showToast("Đã giải phóng bộ nhớ đệm")

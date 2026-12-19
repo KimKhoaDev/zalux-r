@@ -76,7 +76,8 @@ private enum class SettingsPage(val title: String) {
     Notifications("Thông báo & Âm thanh"),
     Appearance("Giao diện"),
     Messaging("Tin nhắn"),
-    Data("Dữ liệu & Cập nhật"),
+    Data("Dữ liệu"),
+    Update("Cập nhật"),
 }
 
 @Suppress("UNUSED_PARAMETER")
@@ -104,6 +105,11 @@ fun SettingsScreen(
     onSyncFull: () -> Unit,
     onSyncCancel: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit = {},
+    updateInfo: io.zalux.android.update.UpdateInfo? = null,
+    updateChecking: Boolean = false,
+    updateDownloading: Boolean = false,
+    updateProgress: Int = 0,
     onShrinkRam: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -188,9 +194,16 @@ fun SettingsScreen(
                         SettingsHairline()
                         CategoryRow(
                             icon = Icons.Rounded.Storage,
-                            title = "Dữ liệu & Cập nhật",
-                            subtitle = if (dp.isWatch) null else "Đồng bộ, sao lưu, APK",
+                            title = "Dữ liệu",
+                            subtitle = if (dp.isWatch) null else "Đồng bộ, sao lưu, RAM",
                             onClick = { activePage = SettingsPage.Data },
+                        )
+                        SettingsHairline()
+                        CategoryRow(
+                            icon = Icons.Rounded.Sync,
+                            title = "Cập nhật",
+                            subtitle = if (dp.isWatch) null else if (updateInfo != null) "Có bản mới ${updateInfo.tag}" else "Kiểm tra phiên bản mới",
+                            onClick = { activePage = SettingsPage.Update },
                         )
                     }
                 }
@@ -434,11 +447,6 @@ fun SettingsScreen(
                                             label = "Dọn RAM",
                                             onClick = onShrinkRam,
                                         )
-                                        SettingsActionChip(
-                                            icon = Icons.Rounded.Sync,
-                                            label = "Kiểm tra cập nhật",
-                                            onClick = onCheckUpdate,
-                                        )
                                     }
                                 }
                                 SettingsHairline()
@@ -466,6 +474,84 @@ fun SettingsScreen(
                                                 onClick = { if (!vaultBusy) onRestoreVault(null) },
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsPage.Update -> {
+                    item(key = "update_body") {
+                        val pkgInfo = remember(context) {
+                            runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+                        }
+                        val verName = pkgInfo?.versionName ?: "2.0.3"
+                        FastCard(shape = RoundedRectangle(18.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Zalux Android v$verName",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                when {
+                                    updateDownloading -> {
+                                        Text(
+                                            text = "Đang tải APK: $updateProgress%",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.accent,
+                                        )
+                                        androidx.compose.material3.LinearProgressIndicator(
+                                            progress = { updateProgress / 100f },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    updateInfo != null -> {
+                                        Text(
+                                            text = "Có bản cập nhật mới: ${updateInfo.tag}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (updateInfo.notes.isNotBlank()) {
+                                            Text(
+                                                text = updateInfo.notes.take(300),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary,
+                                            )
+                                        }
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Sync,
+                                            label = "Cập nhật ngay",
+                                            primary = true,
+                                            fullWidth = true,
+                                            onClick = onDownloadUpdate,
+                                        )
+                                    }
+                                    updateChecking -> {
+                                        Text(
+                                            text = "Đang kiểm tra phiên bản mới...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "Nhấn để kiểm tra bản phát hành mới nhất từ GitHub.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary,
+                                        )
+                                        SettingsActionChip(
+                                            icon = Icons.Rounded.Sync,
+                                            label = "Kiểm tra cập nhật",
+                                            primary = true,
+                                            fullWidth = true,
+                                            onClick = onCheckUpdate,
+                                        )
                                     }
                                 }
                             }

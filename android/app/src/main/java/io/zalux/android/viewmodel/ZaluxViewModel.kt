@@ -957,7 +957,23 @@ class ZaluxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendReaction(msg: MessageItem, emoji: String) {
         val tid = _state.value.selectedThreadId ?: return
-        _state.update { it.copy(actionMessage = null) }
+        _state.update { cur ->
+            val nextMsgs = cur.messages.map { m ->
+                if (m.stableKey == msg.stableKey) {
+                    val existing = m.reactions.indexOfFirst { it.icon == emoji }
+                    val nextReacts = if (existing >= 0) {
+                        m.reactions.toMutableList().apply {
+                            val r = this[existing]
+                            this[existing] = r.copy(count = r.count + 1)
+                        }
+                    } else {
+                        m.reactions + io.zalux.android.model.ReactionCount(icon = emoji, count = 1)
+                    }
+                    m.copy(reactions = nextReacts)
+                } else m
+            }
+            cur.copy(messages = nextMsgs, actionMessage = null)
+        }
         viewModelScope.launch {
             val (msgs, ok) = withContext(Dispatchers.IO) {
                 val obj = parseObj(ZaloBridge.nativeSendReaction(tid, msg.msgId, msg.cliId, emoji))
